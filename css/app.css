@@ -306,6 +306,38 @@ table.area tfoot td { font-weight: 700; border-bottom: 0; }
 .gw-depthsel .seg button { min-height: 34px; font-size: 13.5px; padding: 0 2px; }
 .strike { display: grid; grid-template-columns: 1fr 1.25fr auto; gap: 6px; margin-bottom: 6px; align-items: center; }
 .strike .btn { min-height: 46px; padding: 0 10px; }
+.gw-profile.tappable { cursor: crosshair; -webkit-tap-highlight-color: transparent; }
+.gw-readout { display: flex; gap: 8px; align-items: flex-start; background: var(--surface); border-radius: 12px; padding: 10px 12px; margin: -2px 0 10px; font-size: 14px; line-height: 1.45; }
+.gw-ro-text { flex: 1; min-width: 0; }
+.gw-ro-text > div + div { margin-top: 3px; }
+.gw-ro-d { font-size: 20px; font-weight: 800; color: #db2777; line-height: 1.2; }
+.gw-ro-d span { font-size: 13px; font-weight: 600; color: var(--muted); }
+.gw-ro-btns { display: flex; flex-direction: column; gap: 6px; }
+.gw-ro-btns .btn { min-width: 44px; justify-content: center; }
+.gw-table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 4px 0 6px; }
+.gw-table th, .gw-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.gw-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.gw-table tbody th { font-weight: 500; }
+.gw-table td:nth-child(2) { font-weight: 700; white-space: nowrap; }
+.gw-table td:nth-child(3) { color: var(--muted); font-size: 13px; }
+.gw-table tr.grp th { padding-top: 12px; font-size: 13px; font-weight: 700; border-bottom: 2px solid var(--line); }
+.gw-month-key { font-size: 13.5px; line-height: 1.55; margin: 2px 0 8px; }
+.gw-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.pt-clock { text-align: center; margin: 8px 0 4px; }
+.pt-time { font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.pt-add { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 10px 0 4px; }
+.pt-add input { min-height: 52px; font-size: 20px; border: 1px solid #cdd2d7; border-radius: 10px; padding: 0 12px; background: var(--bg); width: 100%; }
+.pt-rows { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+.pt-rows th { font-size: 12px; color: var(--muted); text-align: left; padding: 4px 2px; font-weight: 600; }
+.pt-rows td { padding: 3px 2px; }
+.pt-rows input, .pt-rows select { width: 100%; min-height: 40px; border: 1px solid #cdd2d7; border-radius: 8px; padding: 4px 6px; font-size: 15px; background: var(--bg); }
+.pt-rows td:last-child { width: 44px; }
+.pt-f { border-left: 4px solid #94a3b8; background: var(--surface); padding: 8px 10px; border-radius: 8px; margin: 6px 0; font-size: 14px; line-height: 1.45; }
+.pt-f.main { border-color: #0369a1; background: #e0f2fe; }
+.pt-f.ok { border-color: #16a34a; }
+.pt-f.exp { border-color: #ea580c; background: #fff7ed; }
+.pt-f.new { border-color: #7c3aed; background: #f5f3ff; }
+.pt-f.warn { border-color: #dc2626; background: #fef2f2; }
 .gw-chart { width: 100%; height: auto; display: block; margin-top: 4px; }
 .gw-chart-key { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0 6px; }
 .gw-chart-key i { display: inline-block; width: 16px; border-top: 2px dashed; vertical-align: middle; margin-right: 5px; }

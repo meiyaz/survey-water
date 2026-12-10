@@ -4,6 +4,7 @@ import { map, fitBounds, flyTo, getLastFix, nextFix, pickOnMap, enableOverlay, i
 import { siteContext, prospectFromLandform } from './sources.js';
 import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg, openProfile, fmtDepth as gwDepth, trendText } from './groundwater.js';
 import { db, uid, getSettings } from './db.js';
+import { analyse as analysePumpTest, openPumpTest } from './pumptest.js';
 import { sheet, panel, popover, toast, esc, icon, copyText, shareOrDownload, confirmBox, $, $$, vibrate, backLayer } from './ui.js';
 import { captureAveraged, quality, startCompass, keepAwake, watch, geoErrorText } from './gps.js';
 import { haversine, bearing, compass, fmtDist, fmtLatLon, toDMS, n0 } from './geo.js';
@@ -74,7 +75,7 @@ const toInput = ft => ft == null || ft === '' ? '' : settings.depthUnit === 'm' 
 const fromInput = v => v === '' || v == null || isNaN(+v) ? null : settings.depthUnit === 'm' ? +v / FT : +v;
 const showYield = w => w.yield ? `${w.yield} ${YIELD_UNITS[w.yieldUnit] || ''}` : '–';
 // How much water came in at a strike, the way drillers say it: inches of flow from the bore
-const STRIKE_Q = [['', 'How much?'], ['0', 'Wet / trace'], ['0.5', '½ inch'], ['1', '1 inch'], ['1.5', '1½ inch'], ['2', '2 inch'], ['3', '3 inch or more']];
+const STRIKE_Q = [['', 'Total flow?'], ['0', 'Wet / trace'], ['0.5', '½ inch'], ['1', '1 inch'], ['1.5', '1½ inch'], ['2', '2 inch'], ['3', '3 inch or more']];
 const Q_SHORT = { 0: 'trace', 0.5: '½ in', 1: '1 in', 1.5: '1½ in', 2: '2 in', 3: '3+ in' };
 const strikeRow = s => `<div class="strike"><input type="number" inputmode="decimal" placeholder="Depth" aria-label="Depth where water was struck (${dU()})" value="${s ? toInput(s.ft) : ''}">
   <select aria-label="How much water">${STRIKE_Q.map(([v, l]) => `<option value="${v}" ${s && s.q != null && String(s.q) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -206,18 +207,33 @@ async function getPosition(title) {
 /** Depths where water was struck (feet), shallowest first. Older records only have "water first found". */
 const strikesOf = w => (w.strikes?.length ? w.strikes : w.firstWaterFt ? [{ ft: w.firstWaterFt, q: null }] : []);
 
-/** Your drilled borewells within 5 km (`firstId` first, then nearest), in metres, for the depth profile. */
-function nearbyRecords(lat, lon, firstId) {
-  return wells.filter(w => w.depthFt && !['candidate', 'recharge'].includes(w.status))
+/**
+ * Your drilled borewells within 5 km (`firstId` first, then nearest), in metres, for the depth profile: water
+ * strikes, the latest measured water level and the range of your readings, and from the latest pump test the
+ * lowest level while pumping and the main feeding crack.
+ */
+async function nearbyRecords(lat, lon, firstId) {
+  const list = wells.filter(w => w.depthFt && !['candidate', 'recharge'].includes(w.status))
     .map(w => ({ w, d: haversine([lat, lon], [w.lat, w.lon]) }))
     .filter(x => x.d <= 5000 || x.w.id === firstId)
-    .sort((a, b) => (a.w.id === firstId ? -1 : b.w.id === firstId ? 1 : a.d - b.d))
-    .map(({ w, d }) => ({
-      id: w.id, code: w.code, name: w.name, dist: d, depth: w.depthFt * FT, swl: w.swlFt ? w.swlFt * FT : null,
+    .sort((a, b) => (a.w.id === firstId ? -1 : b.w.id === firstId ? 1 : a.d - b.d));
+  const reads = {};
+  for (const r of await db.all('readings')) if (r.swlFt != null) (reads[r.wellId] ||= []).push(r);
+  return list.map(({ w, d }) => {
+    const rs = (reads[w.id] || []).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const last = rs[rs.length - 1], vals = rs.map(r => r.swlFt);
+    const tests = (w.tests || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const an = tests.length ? analysePumpTest(tests[tests.length - 1], w) : null;
+    const swlFt = last?.swlFt ?? w.swlFt ?? null;
+    return {
+      id: w.id, code: w.code, name: w.name, dist: d, depth: w.depthFt * FT, swl: swlFt != null ? swlFt * FT : null, swlDate: last?.date || null,
+      swlMin: vals.length ? Math.min(...vals) * FT : null, swlMax: vals.length ? Math.max(...vals) * FT : null, nRead: vals.length,
+      pumpLow: an?.ok ? an.maxLvl * FT : null, mainD: an?.ok && an.main ? an.main.ft * FT : null, testDate: an?.ok ? tests[tests.length - 1].date : null,
       strikes: strikesOf(w).map(x => ({ d: x.ft * FT, q: x.q ?? null })), dry: w.status === 'dry', color: (STATUS[w.status] || STATUS.working).color,
-    }));
+    };
+  });
 }
-const profileOpts = (lat, lon, firstId, title) => ({ title, bores: nearbyRecords(lat, lon, firstId), onRecord: id => showWell(id, { fly: true }), onAdd: addWell });
+const profileOpts = async (lat, lon, firstId, title) => ({ title, bores: await nearbyRecords(lat, lon, firstId), onRecord: id => showWell(id, { fly: true }), onAdd: addWell });
 
 /** No precise capture needed for a water-depth lookup: a single GPS fix or a point on the map. */
 function depthHere() {
@@ -236,7 +252,7 @@ function depthHere() {
       pos = await pickPosition('Pick the spot');
       boreHome();
     }
-    if (pos) openProfile(pos.lat, pos.lon, profileOpts(pos.lat, pos.lon));
+    if (pos) openProfile(pos.lat, pos.lon, await profileOpts(pos.lat, pos.lon));
   });
 }
 
@@ -270,7 +286,7 @@ function openForm(w) {
         <div class="section-title">Drilling</div>
         <div class="grid2">${field('Drilled on', `<input id="fDate" type="date" value="${esc(w.drilledOn || '')}">`)}${field(`Total depth (${dU()})`, `<input id="fDepth" type="number" inputmode="decimal" value="${toInput(w.depthFt)}">`)}</div>
         <div class="grid2">${field(`Casing depth (${dU()})`, `<input id="fCasing" type="number" inputmode="decimal" value="${toInput(w.casingFt)}">`)}${field('Diameter (inch)', `<select id="fDia">${['', '4.5', '5', '6', '6.5', '7', '8', '10', '12'].map(v => `<option ${String(w.diaIn || '') === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}</div>
-        <div class="field"><span>Water struck at (${dU()}) – every depth the driller noted</span>
+        <div class="field"><span>Water struck at (${dU()}) – each depth, with the total flow after it (as the driller says)</span>
           <div id="fStrikes">${(strikesOf(w).length ? strikesOf(w) : [null]).map(strikeRow).join('')}</div>
           <button type="button" class="btn small" data-a="addstrike">${icon('plus')} Add another depth</button></div>
         <div class="grid2">${field('Drilling cost (₹)', `<input id="fCost" type="number" inputmode="numeric" value="${esc(w.costRs ?? '')}">`)}${field('Driller / rig', `<input id="fRig" value="${esc(w.contractor || '')}">`)}</div>
@@ -340,6 +356,17 @@ function accText(w) {
 }
 
 /* ---------- Detail ---------- */
+function pumpTestsHtml(w) {
+  const tests = (w.tests || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  if (!tests.length) return `<p class="hint">${strikesOf(w).length ? 'Measure the water level while pumping to see which of the cracks this bore was drilled through is feeding it.' : 'Add the depths where water was struck (Edit), then measure the water level while pumping to see which crack feeds this bore.'}</p>`;
+  return `<ul class="list">${tests.map(t => {
+    const an = analysePumpTest(t, w);
+    return `<li data-test="${esc(t.id)}"><div class="grow"><div class="t">${esc(t.date || '')}${an.ok && an.main ? ` · main crack ${showDepth(an.main.ft)}` : ''}</div>
+      <div class="s">${an.ok ? `At rest ${showDepth(an.swl)} → ${showDepth(an.maxLvl)} while pumping${an.breaks.length ? ` · ${an.breaks.length} crack${an.breaks.length > 1 ? 's' : ''} seen` : ''}` : 'Incomplete – tap to continue'}</div></div></li>`;
+  }).join('')}</ul>`;
+}
+
+
 export async function showWell(id, { fly = false } = {}) {
   settings = await getSettings();
   const w = wells.find(x => x.id === id);
@@ -368,7 +395,10 @@ export async function showWell(id, { fly = false } = {}) {
     ${cand ? '' : `<div class="section-title">Readings</div>
       ${readings.length > 1 ? sparkline(readings) : ''}
       ${readings.length ? `<ul class="list">${readings.slice(-4).reverse().map(r => `<li data-r="${r.id}"><div class="grow"><div class="t">${esc(r.date)}</div><div class="s">${r.swlFt != null ? `Water level ${showDepth(r.swlFt)}` : ''}${r.yield ? ` · ${showYield(r)}` : ''}${r.tds ? ` · TDS ${r.tds}` : ''}${r.note ? ` · ${esc(r.note)}` : ''}</div></div><div class="r"><button class="btn small danger" data-rdel="${r.id}" aria-label="Delete reading">${icon('trash')}</button></div></li>`).join('')}</ul>` : '<p class="hint">Log water level / yield every few months to see the trend.</p>'}
-      <button class="btn" style="width:100%" data-a="reading">${icon('chart')} Add reading</button>`}
+      <button class="btn" style="width:100%" data-a="reading">${icon('chart')} Add reading</button>
+      <div class="section-title">Which crack gives the water</div>
+      ${pumpTestsHtml(w)}
+      <button class="btn" style="width:100%" data-a="ptest">${icon('drop')} Pump test – find the water crack</button>`}
     <div class="section-title">Photos</div>
     <div class="photos">${photos.map(p => `<img data-ph="${p.id}" alt="Photo" src="${URL.createObjectURL(p.blob)}">`).join('')}<label class="add">${icon('camera')}<input type="file" accept="image/*" capture="environment" hidden data-a="photo"></label></div>
     <dl class="kv card">
@@ -403,7 +433,10 @@ export async function showWell(id, { fly = false } = {}) {
   b.querySelector('[data-a="copy"]').onclick = e => { e.preventDefault(); copyText(fmtLatLon(w.lat, w.lon, 7)); };
   b.querySelector('[data-a="reading"]')?.addEventListener('click', () => addReading(w));
   b.querySelector('[data-a="recheck"]')?.addEventListener('click', () => runSiteCheck(w.lat, w.lon, { acc: w.acc, existing: w }));
-  b.querySelector('[data-a="depth"]').onclick = () => openProfile(w.lat, w.lon, profileOpts(w.lat, w.lon, w.id, `Water depth at ${w.code}`));
+  b.querySelector('[data-a="depth"]').onclick = async () => openProfile(w.lat, w.lon, await profileOpts(w.lat, w.lon, w.id, `Water depth at ${w.code}`));
+  const afterTest = async w2 => { await reload(); showWell(w2.id); };
+  b.querySelector('[data-a="ptest"]')?.addEventListener('click', () => openPumpTest(w, { onSaved: afterTest }));
+  b.querySelectorAll('[data-test]').forEach(li => li.onclick = () => openPumpTest(w, { test: w.tests.find(t => t.id === li.dataset.test), onSaved: afterTest }));
   b.querySelectorAll('[data-rdel]').forEach(x => x.onclick = async e => {
     e.stopPropagation();
     if (await confirmBox('Delete this reading?', { ok: 'Delete', danger: true })) { await db.del('readings', x.dataset.rdel); showWell(id); }
@@ -611,7 +644,7 @@ async function runSiteCheck(lat, lon, { acc, pos, existing } = {}) {
   flyTo([lat, lon], 17);
   sheet.show(`<div class="loading"><span class="spinner"></span> Checking landform, slope, streams, tanks and nearby water levels…</div>`, 'peek');
   const [ctx, loc, gw] = await Promise.all([siteContext(lat, lon), Promise.resolve(localStats(lat, lon, existing?.id)), estimateAt(lat, lon).catch(() => null)]);
-  const bores = nearbyRecords(lat, lon);
+  const bores = await nearbyRecords(lat, lon);
   const r = rate(ctx, loc, gw, bores);
   const site = {
     gw: estimateSnapshot(gw),
@@ -649,7 +682,7 @@ async function runSiteCheck(lat, lon, { acc, pos, existing } = {}) {
   const cleanup = () => { group.removeLayer(circle); if (candMarker) { map.removeLayer(candMarker); candMarker = null; } };
   b.querySelector('[data-a="close"]').onclick = () => { cleanup(); existing ? showWell(existing.id) : boreHome(); };
   b.querySelector('[data-a="gwp"]').onclick = () => enableOverlay('gwp', true);
-  b.querySelector('[data-a="depth"]')?.addEventListener('click', () => openProfile(lat, lon, { ...profileOpts(lat, lon, null, 'Water depth at this site'), bores }));
+  b.querySelector('[data-a="depth"]')?.addEventListener('click', async () => openProfile(lat, lon, { ...(await profileOpts(lat, lon, null, 'Water depth at this site')), bores }));
   b.querySelector('[data-a="save"]').onclick = async () => {
     cleanup();
     if (existing) {

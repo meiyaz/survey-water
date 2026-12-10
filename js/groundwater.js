@@ -13,7 +13,8 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const AQ = { U: 'unconfined', C: 'confined', S: 'semi-confined' };
 const SEARCH_M = 15000; // look for stations within 15 km
 
-let dataP = null, D = null, unit = 'ft', drillPref = 0; // drillPref: how deep to draw the profile (m); 0 = auto
+// drillPref: how deep to draw the profile (m), 0 = auto; scaleMode: 'true' depth scale or 'stretch' (square root)
+let dataP = null, D = null, unit = 'ft', drillPref = 0, scaleMode = 'true';
 
 /* ---------- Data ---------- */
 export function loadStations() {
@@ -91,6 +92,7 @@ async function refreshUnit() {
   const st = await getSettings();
   unit = st.depthUnit === 'm' ? 'm' : 'ft';
   drillPref = +st.profileM || 0;
+  scaleMode = st.profileScale === 'stretch' ? 'stretch' : 'true';
 }
 export const fmtDepth = (m, u = unit) => (m == null ? '–' : u === 'm' ? `${m < 10 ? m.toFixed(1) : Math.round(m)} m` : `${Math.round(m / FT)} ft`);
 const fmtRate = m => (unit === 'm' ? `${Math.abs(m).toFixed(2)} m` : `${(Math.abs(m) / FT).toFixed(1)} ft`);
@@ -285,18 +287,42 @@ export function summaryHtml(e) {
 /* ---------- Layered depth profile ---------- */
 const NICE = { ft: [20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000], m: [5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200, 250, 300, 400, 500, 700] };
 const TICKS = { ft: [0, 10, 20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000], m: [0, 2, 5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200, 250, 300, 400, 500, 700] };
-/** "Show down to" choices in the profile (0 = auto). Every value is also in NICE, so it is drawn exactly. */
+/** Labelled tick spacing for the true depth scale: the first step that gives at most 10 labels. */
+const STEPS = { ft: [10, 20, 25, 50, 100, 200, 250, 500], m: [2, 5, 10, 20, 25, 50, 100, 200] };
+/** "Show to" choices in the profile (0 = auto). Every value is also in NICE, so it is drawn exactly. */
 const DEPTH_CHOICES = { ft: [0, 300, 500, 800, 1000, 1500], m: [0, 100, 150, 250, 300, 500] };
 const toUnit = m => (unit === 'm' ? m : m / FT), fromUnit = v => (unit === 'm' ? v : v * FT);
 const AUTO_HARD_M = 600 * FT; // auto view in hard rock reaches at least 600 ft, where farm borewells go now
+const Q_SHORT = { 0: 'trace', 0.5: '½ in', 1: '1 in', 1.5: '1½ in', 2: '2 in', 3: '3+ in' };
+/** Flow at a water strike, as drillers give it: inches of water from the bore. */
+export const flowText = q => (q == null ? '' : Q_SHORT[q] ?? `${q} in`);
+
+/** How deep to draw the profile (m): the chosen depth or automatic, extended to fit the deepest record. */
+function profileDepth(e, recs) {
+  const dp = e.deep, recMax = Math.max(0, ...recs.map(r => r.depth || 0));
+  const wb = Math.max(e.reach || 0, e.deep5); // deepest level the open (or all) government wells tell us about
+  const auto = Math.max(wb * 1.2, e.deep5 * 1.6, dp ? dp.reach * 1.08 : 0, isHardRock(e.rock) ? AUTO_HARD_M : 0, 12);
+  const want = toUnit(Math.max(drillPref || auto, recMax * 1.03));
+  const dmax = fromUnit(NICE[unit].find(v => v >= want - 0.01) || Math.ceil(want / 500) * 500);
+  return { dmax, recMax, wb, extended: recMax * 1.03 > (drillPref || auto) + 0.5 };
+}
+
+/** Depth (m) ↔ y. True scale, or square root ("stretch top") so the shallow zones get more room. */
+function depthScale(top, ph, dmax, mode) {
+  const f = d => Math.min(Math.max(0, d), dmax) / dmax;
+  return {
+    Y: d => top + ph * (mode === 'stretch' ? Math.sqrt(f(d)) : f(d)),
+    D: y => { const t = Math.min(Math.max((y - top) / ph, 0), 1); return dmax * (mode === 'stretch' ? t * t : t); },
+  };
+}
 
 /**
  * SVG cross-section of the ground at a point. The column shows the open-well layer (dry, seasonal, drought,
  * wet-all-year down to the depth of those wells), then hard rock below, drawn down to the chosen depth.
  * Government borewells appear as a pipe inside the ground with the water level inside them. `recs` = your
- * borewell records nearby [{code, depth, swl, strikes:[{d, q}], dry}] in metres: the nearest 3 are drawn as
- * pipes on the right, and every recorded water strike is drawn as a blue crack across the rock.
- * Depth scale is square-root so the shallow zones stay readable next to deep borewells.
+ * borewell records nearby (metres): [{code, depth, swl, strikes:[{d, q}], dry, pumpLow, mainD}]. The nearest 3
+ * are drawn as pipes on the right; every recorded water strike is drawn as a blue crack across the rock.
+ * The scale is stored on the <svg> (data-*) so a tap can be turned back into a depth.
  */
 export function profileSvg(e, recs = []) {
   const W = 360, H = 524, top = 36, bot = 56, axisX = 42, colX = 48, colW = 104, colR = colX + colW, labX = colR + 10;
@@ -304,13 +330,9 @@ export function profileSvg(e, recs = []) {
   const f1 = v => v.toFixed(1);
   const dp = e.deep, hard = isHardRock(e.rock);
   const pipes = recs.slice(0, 3);
-  const recMax = Math.max(0, ...recs.map(r => r.depth || 0));
-  const wb = Math.max(e.reach || 0, e.deep5); // deepest level the open (or all) government wells tell us about
-  const auto = Math.max(wb * 1.2, e.deep5 * 1.6, dp ? dp.reach * 1.08 : 0, hard ? AUTO_HARD_M : 0, 12);
-  const want = toUnit(Math.max(drillPref || auto, recMax * 1.03));
-  const dmax = fromUnit(NICE[unit].find(v => v >= want - 0.01) || Math.ceil(want / 500) * 500);
+  const { dmax, recMax, wb, extended } = profileDepth(e, recs);
   const ph = H - top - bot;
-  const Y = d => top + ph * Math.sqrt(Math.min(Math.max(0, d), dmax) / dmax);
+  const { Y } = depthScale(top, ph, dmax, scaleMode);
   const pipeX = colR - 14, pipeW = 10;            // government borewell, drawn inside the ground
   const mid = colX + (dp ? colW - 24 : colW) / 2; // zone names stay clear of that pipe
 
@@ -339,16 +361,27 @@ export function profileSvg(e, recs = []) {
     return `<path d="${p}" stroke="#0369a1" stroke-width="${f1(1.3 + Math.min(s.q ?? 0.5, 3) * 0.7)}" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`;
   }).join('');
 
-  // Depth axis
-  const ticks = [];
-  let lastY = -99;
-  for (const v of TICKS[unit]) {
-    const dm = fromUnit(v);
-    if (dm > dmax + 1e-6) break;
-    const y = Y(dm);
-    if (y - lastY < 15 && v !== 0) continue;
-    lastY = y;
-    ticks.push(`<line x1="${axisX - 3}" x2="${axisX}" y1="${f1(y)}" y2="${f1(y)}" stroke="#64748b"/><text x="${axisX - 5}" y="${f1(y + 3.5)}" font-size="10" text-anchor="end" fill="#475569">${v}</text>`);
+  // Depth axis, with faint grid lines across the column at each labelled depth
+  const ticks = [], grid = [];
+  const tick = (v, major) => {
+    const y = Y(fromUnit(v));
+    ticks.push(`<line x1="${axisX - (major ? 5 : 3)}" x2="${axisX}" y1="${f1(y)}" y2="${f1(y)}" stroke="#64748b"/>` +
+      (major ? `<text x="${axisX - 7}" y="${f1(y + 3.5)}" font-size="10" text-anchor="end" fill="#475569">${v}</text>` : ''));
+    if (major && v) grid.push(`<line x1="${colX}" x2="${colR}" y1="${f1(y)}" y2="${f1(y)}" stroke="#0f172a" stroke-opacity=".16" stroke-width=".8"/>`);
+  };
+  const dU = toUnit(dmax);
+  if (scaleMode === 'stretch') {
+    let lastY = -99;
+    for (const v of TICKS[unit]) {
+      if (v > dU + 1e-6) break;
+      const y = Y(fromUnit(v));
+      if (y - lastY < 15 && v !== 0) continue;
+      lastY = y; tick(v, true);
+    }
+  } else {
+    const step = STEPS[unit].find(s => dU / s <= 10) || STEPS[unit][STEPS[unit].length - 1];
+    const minor = step === 25 ? 5 : step / 2;
+    for (let v = 0; v <= dU + 1e-6; v = +(v + minor).toFixed(3)) tick(v, Math.abs(v / step - Math.round(v / step)) < 1e-6);
   }
 
   // Level labels on the right, spread apart so they never overlap and stay inside the drawing
@@ -389,17 +422,24 @@ export function profileSvg(e, recs = []) {
       <text x="${pipeX}" y="${top - 11}" font-size="9.5" text-anchor="middle" fill="#1f2937" font-weight="700">bore</text>`;
   }
 
-  // Your borewell records as pipes on the far right
+  // Your borewell records as pipes on the far right: water strikes (ringed = main crack from a pump test),
+  // measured water level, and how far the level fell while pumping
   const own = pipes.map((r, i) => {
     const x = W - 10 - (pipes.length - 1 - i) * 20, yb = Y(r.depth || 0);
-    const dots = (r.strikes || []).filter(s => s.d <= dmax).map(s => `<circle cx="${x}" cy="${f1(Y(s.d))}" r="${f1(3 + Math.min(s.q ?? 0.5, 3) * 1.2)}" fill="#0ea5e9" stroke="#fff" stroke-width="1"/>`).join('');
-    return `<rect x="${x - 3.5}" y="${top - 4}" width="7" height="${f1(yb - top + 4)}" fill="#e5e7eb" stroke="${r.dry ? '#b91c1c' : '#475569'}" stroke-width="1.2"/>${dots}
+    const dots = (r.strikes || []).filter(s => s.d <= dmax).map(s => {
+      const main = r.mainD != null && Math.abs(s.d - r.mainD) < 0.3;
+      return `<circle cx="${x}" cy="${f1(Y(s.d))}" r="${f1(3 + Math.min(s.q ?? 0.5, 3) * 1.2)}" fill="#0ea5e9" stroke="${main ? '#0f172a' : '#fff'}" stroke-width="${main ? 2.2 : 1}"/>`;
+    }).join('');
+    const draw = r.swl != null && r.pumpLow > r.swl
+      ? `<line x1="${x}" x2="${x}" y1="${f1(Y(r.swl))}" y2="${f1(Y(r.pumpLow))}" stroke="#ea580c" stroke-width="2.4" stroke-dasharray="3 2"/><line x1="${x - 6}" x2="${x + 6}" y1="${f1(Y(r.pumpLow))}" y2="${f1(Y(r.pumpLow))}" stroke="#ea580c" stroke-width="2.4"/>` : '';
+    return `<rect x="${x - 3.5}" y="${top - 4}" width="7" height="${f1(yb - top + 4)}" fill="#e5e7eb" stroke="${r.dry ? '#b91c1c' : '#475569'}" stroke-width="1.2"/>${draw}${dots}
       ${r.swl ? `<path d="M${x - 5},${f1(Y(r.swl) - 4)} h10 l-5,7 z" fill="#1d4ed8" stroke="#fff" stroke-width="1"/>` : ''}
       <text transform="translate(${x - 3},${f1(Math.min(yb + 5, H - bot + 4))}) rotate(90)" font-size="9" fill="${r.dry ? '#b91c1c' : '#334155'}" font-weight="600">${esc(r.code || '')}${r.dry ? ' dry' : ''}</text>`;
   }).join('');
 
   const far = Math.max(e.far, dp?.far || 0);
-  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Water depth profile: ${esc(`after rains ${fmtDepth(e.high)}, summer ${fmtDepth(e.low)}${dp ? `; in borewells ${fmtDepth(dp.high)} to ${fmtDepth(dp.low)}` : ''}; drawn to ${fmtDepth(dmax)}`)}" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+  const note = extended ? `Extended to fit the deepest record (${fmtDepth(recMax)})` : scaleMode === 'stretch' ? 'Depth scale is stretched near the top' : 'True depth scale';
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" data-top="${top}" data-ph="${ph}" data-dmax="${dmax}" data-mode="${scaleMode}" role="img" aria-label="Water depth profile: ${esc(`after rains ${fmtDepth(e.high)}, summer ${fmtDepth(e.low)}${dp ? `; in borewells ${fmtDepth(dp.high)} to ${fmtDepth(dp.low)}` : ''}; drawn to ${fmtDepth(dmax)}`)}" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
     <defs>
       <pattern id="soil${k}" width="9" height="9" patternUnits="userSpaceOnUse"><rect width="9" height="9" fill="#ecdcb4"/><circle cx="2" cy="2" r="1" fill="#b5975a"/><circle cx="6.5" cy="6.5" r="1" fill="#b5975a"/></pattern>
       <pattern id="season${k}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#d8edfb"/><rect width="2.2" height="7" fill="#93c5ea"/></pattern>
@@ -410,7 +450,7 @@ export function profileSvg(e, recs = []) {
     <text x="${axisX - 5}" y="${top - 20}" font-size="10" text-anchor="end" fill="#475569">${unit}</text>
     <text x="${mid}" y="${top - 18}" font-size="11" text-anchor="middle" fill="#166534" font-weight="700">Ground level</text>
     ${pipes.length ? `<text x="${W - 4}" y="${top - 18}" font-size="9.5" text-anchor="end" fill="#334155" font-weight="600">Your records</text>` : ''}
-    ${rects.join('')}${levelLines.join('')}${cracks}
+    ${rects.join('')}${grid.join('')}${levelLines.join('')}${cracks}
     <rect x="${colX}" y="${top - 5}" width="${colW}" height="5" fill="#4d7c0f"/>
     <rect x="${colX}" y="${top}" width="${colW}" height="${ph}" fill="none" stroke="#334155" stroke-width="1"/>
     ${pipe}${boreTicks.join('')}${names.join('')}
@@ -418,7 +458,7 @@ export function profileSvg(e, recs = []) {
     ${ticks.join('')}${labs.join('')}${nowMark}${own}
     <text x="${colX}" y="${H - bot + 18}" font-size="11" fill="#1f2937" font-weight="600">${esc(e.rock ? `Rock: ${shortRock(e.rock)}` : 'Rock type not recorded')}${e.aq ? ` (${AQ[e.aq]})` : ''}</text>
     <text x="${colX}" y="${H - bot + 32}" font-size="9.5" fill="#64748b">Govt wells within ${esc(fmtDist(far))} · drawn to ${fmtDepth(dmax)}</text>
-    <text x="${colX}" y="${H - bot + 45}" font-size="9.5" fill="#64748b">${recMax * 1.03 > (drillPref || auto) + 0.5 ? `Top stretched · extended to fit a ${fmtDepth(recMax)} record` : 'Depth scale is stretched near the top'}</text>
+    <text x="${colX}" y="${H - bot + 45}" font-size="9.5" fill="#64748b">${note}</text>
   </svg>`;
 }
 
@@ -436,8 +476,100 @@ function profileLegend(e, recs) {
     ${dp ? row('background:linear-gradient(#f1f5f9 0 34%,#93c5ea 34% 67%,#2f7fc1 67%);border:1.5px solid #1f2937', `<b>Bore pipe</b> – government borewells nearby (up to ${fmtDepth(dp.reach)} deep): where water stood inside them after the rains, in summer and in the driest month. It is often much deeper than in open wells, because bores draw water from deep cracks and pumping lowers it.`) : ''}
     ${recs.some(r => r.strikes?.length) ? row('background:#fff;border-bottom:3px solid #0369a1;border-radius:0', `<b>Blue cracks</b> – depths where water was struck in your borewell records within 5 km. Thicker = more water.`) : ''}
     ${e.latest != null ? row('background:#0f766e;clip-path:polygon(0 0,100% 0,50% 90%)', `<b>Now</b> – latest reading blended from the nearby ${wells} wells.`) : ''}
-    ${recs.length ? row('background:#e5e7eb;border:1px solid #475569', `<b>Your records</b> (nearest ${Math.min(3, recs.length)}) – drilled depth; <span style="color:#0ea5e9">●</span> water struck (bigger = more), <span style="color:#1d4ed8">▼</span> water level; red = dry / failed.`) : ''}
+    ${recs.length ? row('background:#e5e7eb;border:1px solid #475569', `<b>Your records</b> (nearest ${Math.min(3, recs.length)}) – drilled depth; <span style="color:#0ea5e9">●</span> water struck (bigger = more; ringed = main crack found by a pump test), <span style="color:#1d4ed8">▼</span> measured water level, <span style="color:#ea580c">┄</span> how far it fell while pumping; red = dry / failed.`) : ''}
   </div>`;
+}
+
+/** What a tapped depth means: zone, govt borewell levels, and recorded water strikes close to it. */
+function describeDepth(e, recs, d) {
+  const dp = e.deep, wb = Math.max(e.reach || 0, e.deep5), wells = e.layered ? 'open' : 'government';
+  const zone = d < e.high ? `Dry – above the ${wells}-well water table even after the rains`
+    : d < e.low ? 'Seasonal band – wet after the rains, dry in summer'
+      : d < e.deep5 ? 'Drought band – dries out only in the worst years'
+        : d < wb ? `Wet all year in nearby ${wells} wells`
+          : isHardRock(e.rock) ? 'Hard rock – water only where a crack crosses the bore' : 'Below the government wells – no readings';
+  const out = [`<div class="gw-ro-d">${fmtDepth(d)} <span>below ground</span></div>`, `<div>${zone}.</div>`];
+  if (dp) {
+    out.push(`<div>${d < dp.high ? `In govt borewells nearby, water never rises this high (${fmtDepth(dp.high)} after the rains).`
+      : d < dp.low ? `In govt borewells nearby, water is above this depth after the rains but falls below it in summer (${fmtDepth(dp.low)}).`
+        : d < dp.deep5 ? `In govt borewells nearby, water stays above this depth except in drought years (${fmtDepth(dp.deep5)}).`
+          : d <= dp.reach ? 'In govt borewells nearby, water stayed above this depth in every month of the last 5 years.'
+            : `Deeper than the nearby govt borewells (${fmtDepth(dp.reach)}), so no government readings.`}</div>`);
+  }
+  const tol = fromUnit(unit === 'm' ? 6 : 20);
+  const near = recs.flatMap(r => r.strikes.filter(s => Math.abs(s.d - d) <= tol).map(s => `${esc(r.code)} at ${fmtDepth(s.d)}${s.q != null ? ` (${flowText(s.q)})` : ''}`));
+  if (recs.length) out.push(`<div>${near.length ? `Water struck within ±${fmtDepth(tol)}: <b>${near.join(', ')}</b>.` : `No recorded water strike within ±${fmtDepth(tol)}.`}</div>`);
+  const r0 = recs[0];
+  if (r0?.swl != null && r0.pumpLow > r0.swl && d > r0.swl && d < r0.pumpLow) out.push(`<div>In ${esc(r0.code)} this depth is under water at rest but exposed while pumping (level falls from ${fmtDepth(r0.swl)} to ${fmtDepth(r0.pumpLow)}).</div>`);
+  return out.join('');
+}
+
+/** Exact values with the spread between the individual nearby wells, plus your own measured levels. */
+function depthTable(e, recs) {
+  const rng = (picks, get) => {
+    const v = picks.map(p => get(p.s)).filter(x => x != null);
+    if (v.length < 2) return v.length ? 'one well' : '–';
+    const lo = Math.min(...v), hi = Math.max(...v);
+    return bare(lo) === bare(hi) ? fmtDepth(lo) : `${bare(lo)}–${fmtDepth(hi)}`;
+  };
+  const row = (label, val, extra = '') => `<tr><th>${label}</th><td>${val}</td><td>${extra}</td></tr>`;
+  const layer = (name, x) => `<tr class="grp"><th colspan="3">${name}</th></tr>
+    ${row('After rains', fmtDepth(x.high), rng(x.picks, s => s.high))}
+    ${row('Summer', fmtDepth(x.low), rng(x.picks, s => s.low))}
+    ${row('Driest month, 5 yrs', fmtDepth(x.deep5), rng(x.picks, s => s.deep5))}
+    ${x.latest != null ? row(`Now (${monthName(e.lastM)})`, fmtDepth(x.latest), rng(x.picks.filter(p => p.s.latest && p.s.latest.m >= e.lastM - 2), s => s.latest.v)) : ''}
+    ${row('Well depth', x.reach ? fmtDepth(x.reach) : '–', rng(x.picks, s => s.depth))}`;
+  const own = recs.slice(0, 3).filter(r => r.swl != null || r.pumpLow || r.strikes.length).map(r => `<tr class="grp"><th colspan="3">Your ${esc(r.code)}${r.dist >= 5 ? ` (${fmtDist(r.dist)} away)` : ''}</th></tr>
+    ${r.swl != null ? row('Water level, measured', fmtDepth(r.swl), r.swlDate ? esc(r.swlDate) : '') : ''}
+    ${r.swlMin != null && r.swlMax > r.swlMin ? row('Your readings range', `${bare(r.swlMin)}–${fmtDepth(r.swlMax)}`, `${r.nRead} readings`) : ''}
+    ${r.pumpLow ? row('Lowest while pumping', fmtDepth(r.pumpLow), r.testDate ? `test ${esc(r.testDate)}` : '') : ''}
+    ${r.strikes.length ? row('Water struck at', r.strikes.map(s => bare(s.d)).join(', ') + ` ${unit}`, r.mainD != null ? `main: ${fmtDepth(r.mainD)}` : '') : ''}`).join('');
+  return `<table class="gw-table"><thead><tr><th></th><th>Typical</th><th>Each nearby well</th></tr></thead><tbody>
+    ${layer(e.layered ? `Open wells (${e.picks.length}, nearest ${fmtDist(e.nearest)})` : `Government wells (${e.picks.length}, nearest ${fmtDist(e.nearest)})`, e)}
+    ${e.deep ? layer(`Govt borewells (${e.deep.picks.length}, nearest ${fmtDist(e.deep.nearest)})`, e.deep) : ''}
+    ${own}</tbody></table>
+    <p class="small muted">“Typical” blends the nearby wells by distance, so the nearest counts most. “Each nearby well” shows how much they differ from each other: in hard rock, a few hundred metres can change the level by that much. Readings you take in your own bore are the most accurate for it.</p>`;
+}
+
+/** Typical level in each calendar month over the last 3 years, blended like the estimate. */
+function monthly(x, lastM) {
+  const per = x.picks.map(p => {
+    const by = Array.from({ length: 12 }, () => []);
+    p.s.levels.forEach((v, i) => { const m = p.s.first + i; if (v != null && m > lastM - 36) by[m % 12].push(v); });
+    return { w: 1 / Math.max(p.d, 300) ** 2, mon: by.map(median) };
+  });
+  return Array.from({ length: 12 }, (_, k) => {
+    let t = 0, w = 0;
+    for (const p of per) if (p.mon[k] != null) { t += p.mon[k] * p.w; w += p.w; }
+    return w ? t / w : null;
+  });
+}
+
+function monthChart(e) {
+  const series = [{ name: e.layered ? 'Open wells' : 'Govt wells', c: '#2563eb', v: monthly(e, e.lastM) }];
+  if (e.deep) series.push({ name: 'Govt borewells', c: '#7c3aed', v: monthly(e.deep, e.lastM) });
+  const all = series.flatMap(s => s.v).filter(v => v != null);
+  if (all.length < 6) return '';
+  const W = 360, H = 208, l = 40, r = 10, t = 24, b = 26;
+  const step = STEPS[unit].find(s => (toUnit(Math.max(...all)) - toUnit(Math.min(...all))) / s <= 5) || 100;
+  const lo = fromUnit(Math.floor(toUnit(Math.min(...all)) / step) * step), hi = fromUnit(Math.ceil(toUnit(Math.max(...all)) / step) * step);
+  const X = i => l + (W - l - r) * (i + 0.5) / 12, Y = d => t + (H - t - b) * (d - lo) / Math.max(hi - lo, 0.1);
+  const grid = [];
+  for (let v = toUnit(lo); v <= toUnit(hi) + 1e-6; v += step) grid.push(`<line x1="${l}" x2="${W - r}" y1="${Y(fromUnit(v)).toFixed(1)}" y2="${Y(fromUnit(v)).toFixed(1)}" stroke="#e5e7eb"/><text x="${l - 5}" y="${(Y(fromUnit(v)) + 3.5).toFixed(1)}" font-size="10" text-anchor="end" fill="#64748b">${+v.toFixed(1)}</text>`);
+  const lines = series.map(s => {
+    const pts = s.v.map((v, i) => (v == null ? null : [X(i), Y(v)]));
+    const d = pts.reduce((a, p, i) => (p ? `${a}${a && pts[i - 1] ? ' L' : ' M'}${p[0].toFixed(1)},${p[1].toFixed(1)}` : a), '');
+    return `<path d="${d}" fill="none" stroke="${s.c}" stroke-width="2.2"/>${pts.map(p => (p ? `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.6" fill="${s.c}"/>` : '')).join('')}`;
+  }).join('');
+  const svg = `<svg class="gw-chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Typical water level by month" font-family="system-ui, sans-serif">
+    ${grid.join('')}${MON.map((m, i) => `<text x="${X(i).toFixed(1)}" y="${H - 8}" font-size="10" text-anchor="middle" fill="#64748b">${m[0]}</text>`).join('')}
+    <text x="${l - 5}" y="${t - 12}" font-size="10" text-anchor="end" fill="#64748b">${unit}</text>${lines}</svg>`;
+  const words = series.map(s => {
+    const ok = s.v.map((v, i) => [v, i]).filter(([v]) => v != null);
+    const sh = ok.reduce((a, c) => (c[0] < a[0] ? c : a)), dp = ok.reduce((a, c) => (c[0] > a[0] ? c : a));
+    return `<div><span class="gw-dot" style="background:${s.c}"></span><b>${s.name}:</b> highest in ${MON[sh[1]]} (${fmtDepth(sh[0])}), lowest in ${MON[dp[1]]} (${fmtDepth(dp[0])})</div>`;
+  }).join('');
+  return `<div class="section-title">Month by month (typical, last 3 years)</div>${svg}<div class="gw-month-key">${words}<div class="small muted">Lower on the chart = deeper water.</div></div>`;
 }
 
 /** What your own borewell records within 5 km say about the deep cracks. */
@@ -455,7 +587,7 @@ function recordsHtml(recs) {
     ${dry.length ? `${dry.length} dry / failed, drilled to ${list(dry.map(r => r.depth))}.` : ''}</p>
     <ul class="list">${recs.slice(0, 6).map(r => `<li data-id="${esc(r.id)}"><span class="swatch" style="background:${r.color || '#1d8f4e'}"></span>
       <div class="grow"><div class="t">${esc(r.code)}${r.name ? ` · ${esc(r.name)}` : ''}</div>
-        <div class="s">${fmtDepth(r.depth)} deep${r.strikes.length ? ` · water at ${list(r.strikes.map(s => s.d))}` : ''}${r.dry ? ' · dry' : ''}</div></div>
+        <div class="s">${fmtDepth(r.depth)} deep${r.strikes.length ? ` · water at ${list(r.strikes.map(s => s.d))}` : ''}${r.mainD != null ? ` · main crack ${fmtDepth(r.mainD)}` : ''}${r.dry ? ' · dry' : ''}</div></div>
       <div class="r">${r.dist < 5 ? 'this one' : fmtDist(r.dist)}</div></li>`).join('')}</ul>`;
 }
 
@@ -487,9 +619,15 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
   let svg = profileSvg(e, recs);
   const isOn = v => (v ? Math.abs(fromUnit(v) - drillPref) < 0.5 : !drillPref);
   pn.body.innerHTML = `${summaryHtml(e)}
-    <div class="gw-depthsel"><span>Show to</span><div class="seg">${DEPTH_CHOICES[unit].map(v => `<button data-v="${v}" class="${isOn(v) ? 'on' : ''}">${v || 'Auto'}</button>`).join('')}</div><span>${unit}</span></div>
-    <div class="gw-profile">${svg}</div>
+    <div class="gw-depthsel"><span>Show to</span><div class="seg" data-g="depth">${DEPTH_CHOICES[unit].map(v => `<button data-v="${v}" class="${isOn(v) ? 'on' : ''}">${v || 'Auto'}</button>`).join('')}</div><span>${unit}</span></div>
+    <div class="gw-depthsel"><span>Scale</span><div class="seg" data-g="scale">${[['true', 'True depth'], ['stretch', 'Stretch top']].map(([v, l]) => `<button data-v="${v}" class="${scaleMode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="gw-profile tappable">${svg}</div>
+    <div class="gw-readout"><div class="gw-ro-text"><span class="muted">Tap the drawing to read the exact depth at any point.</span></div>
+      <div class="gw-ro-btns" hidden><button class="btn small" data-a="up" aria-label="Shallower">▲</button><button class="btn small" data-a="down" aria-label="Deeper">▼</button></div></div>
     ${profileLegend(e, recs)}
+    <div class="section-title">Depth details</div>
+    ${depthTable(e, recs)}
+    ${monthChart(e)}
     <div class="section-title">Your borewell records nearby</div>
     ${recordsHtml(recs)}
     ${onAdd ? `<button class="btn" style="width:100%" data-a="addrec">${icon('plus')} Add a borewell record</button>` : ''}
@@ -497,14 +635,39 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
     ${e.deep ? wellsList('Government borewells used', e.deep.picks) : ''}
     ${e.dryDug ? `<p class="note">${e.dryDug} nearby dug well${e.dryDug > 1 ? 's' : ''} went dry in the last 3 years, so the summer level was at least that deep there.</p>` : ''}
     <p class="note warn">This shows where water <b>stands</b> in wells nearby, not where a new borewell will strike water. In hard rock, water-bearing cracks can be at very different depths a few hundred metres apart. Use it with your own and your neighbours' records, and get a resistivity survey before drilling.</p>`;
+
+  // Tap-to-read: a cursor line on the drawing and what that depth means
+  const gp = $('.gw-profile', pn.body), ro = $('.gw-ro-text', pn.body), roBtns = $('.gw-ro-btns', pn.body);
+  let cur = null;
+  const scaleOf = el => depthScale(+el.dataset.top, +el.dataset.ph, +el.dataset.dmax, el.dataset.mode);
+  const setCursor = d => {
+    const el = gp.querySelector('svg');
+    const dmax = +el.dataset.dmax;
+    cur = Math.min(Math.max(fromUnit(Math.round(toUnit(d))), 0), dmax);
+    const y = scaleOf(el).Y(cur).toFixed(1);
+    let g = el.querySelector('g.cursor');
+    if (!g) { g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); g.setAttribute('class', 'cursor'); el.appendChild(g); }
+    g.innerHTML = `<line x1="40" x2="358" y1="${y}" y2="${y}" stroke="#db2777" stroke-width="1.6"/>
+      <rect x="1" y="${+y - 9}" width="38" height="18" rx="4" fill="#db2777"/><text x="20" y="${+y + 4}" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">${bare(cur)}</text>`;
+    ro.innerHTML = describeDepth(e, recs, cur);
+    roBtns.hidden = false;
+  };
+  gp.onclick = ev => {
+    const el = gp.querySelector('svg'), pt = el.createSVGPoint();
+    pt.x = ev.clientX; pt.y = ev.clientY;
+    setCursor(scaleOf(el).D(pt.matrixTransform(el.getScreenCTM().inverse()).y));
+  };
+  const nudge = sgn => cur != null && setCursor(cur + sgn * fromUnit(unit === 'm' ? 1 : 5));
+  $('[data-a="up"]', pn.body).onclick = () => nudge(-1);
+  $('[data-a="down"]', pn.body).onclick = () => nudge(1);
+  const redraw = () => { svg = profileSvg(e, recs); gp.innerHTML = svg; if (cur != null) setCursor(cur); };
   pn.body.querySelectorAll('.gw-depthsel button').forEach(b => b.onclick = async () => {
-    const v = +b.dataset.v;
-    drillPref = v ? fromUnit(v) : 0;
-    pn.body.querySelectorAll('.gw-depthsel button').forEach(x => x.classList.toggle('on', x === b));
-    svg = profileSvg(e, recs);
-    $('.gw-profile', pn.body).innerHTML = svg;
-    await saveSettings({ profileM: drillPref });
+    const g = b.parentElement.dataset.g;
+    b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    if (g === 'depth') { drillPref = +b.dataset.v ? fromUnit(+b.dataset.v) : 0; redraw(); await saveSettings({ profileM: drillPref }); }
+    else { scaleMode = b.dataset.v; redraw(); await saveSettings({ profileScale: scaleMode }); }
   });
+
   const stations = [...e.picks, ...(e.deep?.picks || [])];
   pn.body.querySelectorAll('li[data-code]').forEach(li => li.onclick = () => showStation(stations.find(p => p.s.code === li.dataset.code).s));
   if (onRecord) pn.body.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => { pn.close(); onRecord(li.dataset.id); });
