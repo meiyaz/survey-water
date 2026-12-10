@@ -125,6 +125,8 @@ body[data-mode="bore"] .tabbar button.active i { background: var(--water-soft); 
 .hint { color: var(--muted); font-size: 14.5px; margin: 6px 0 10px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .row > .btn { flex: 1 1 0; }
+.row.tiles { flex-wrap: nowrap; gap: 6px; }
+.row.tiles > .btn { flex-direction: column; gap: 2px; min-height: 54px; padding: 5px 4px; font-size: 13px; line-height: 1.15; white-space: nowrap; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line);
@@ -287,6 +289,21 @@ table.area tr.sel td { background: #fff7cc; font-weight: 700; }
 table.area tfoot td { font-weight: 700; border-bottom: 0; }
 
 .spark { width: 100%; height: 70px; display: block; }
+
+/* Groundwater: water-level wells, chart, depth profile */
+.gw-profile { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; margin: 10px 0; }
+.gw-profile svg { width: 100%; height: auto; display: block; }
+.gw-sum { font-size: 15.5px; line-height: 1.5; margin: 4px 0 6px; }
+.conf-good { color: #1d8f4e; } .conf-fair { color: #a15c00; } .conf-low { color: #d32f2f; }
+.gw-scale { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 6px 0; }
+.gw-key { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.gw-key span { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #94a3b8; flex: none; }
+.gw-zones { display: grid; gap: 8px; margin: 6px 0 10px; font-size: 13.5px; line-height: 1.4; }
+.gw-zone { display: flex; gap: 10px; align-items: flex-start; }
+.gw-zone .sw { width: 22px; height: 16px; border-radius: 3px; flex: none; margin-top: 2px; }
+.gw-chart { width: 100%; height: auto; display: block; margin-top: 4px; }
+.gw-chart-key { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0 6px; }
+.gw-chart-key i { display: inline-block; width: 16px; border-top: 2px dashed; vertical-align: middle; margin-right: 5px; }
 .photos { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; }
 .photos img { width: 92px; height: 92px; object-fit: cover; border-radius: 10px; flex: none; }
 .photos .add { width: 92px; height: 92px; border-radius: 10px; border: 2px dashed #c3c9ce; display: flex; align-items: center; justify-content: center; flex: none; color: var(--muted); background: transparent; }

@@ -4,6 +4,7 @@ import { getSettings, saveSettings } from './db.js';
 import { sheet, popover, toast, esc, $, icon, banner, backLayer } from './ui.js';
 import { watch, geoErrorText, quality } from './gps.js';
 import { haversine, fmtDist, makeLocal, ringAreaXY, areaUnits, n2, n0 } from './geo.js';
+import { gwLayer, gwLegendHtml } from './groundwater.js';
 
 export let map;
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
@@ -26,6 +27,8 @@ const BASEMAPS = {
 const wms = (url, layers, opts = {}) => L.tileLayer.wms(url, { layers, format: 'image/png', transparent: true, version: '1.1.1', maxZoom: 21, tileSize: 512, keepBuffer: 1, ...opts });
 
 export const OVERLAYS = {
+  gwlevels: { name: 'Govt water-level wells', desc: 'Depth to water in observation wells, TN SW&GW Dept', modes: ['bore'], def: { bore: true }, opacity: 1,
+    legendHtml: gwLegendHtml, make: () => gwLayer() },
   cadastral: { name: 'Survey boundaries', desc: 'TNGIS cadastral (zoom in to see)', modes: ['land'], def: { land: true }, opacity: 1,
     make: () => wms(TNGIS_WMS, LYR.parcel, { minZoom: 14, crossOrigin: true, attribution: 'Cadastral © TNGIS' }) },
   villages: { name: 'Village boundaries', desc: 'TNGIS revenue villages', modes: ['land', 'bore'], def: {}, opacity: 0.8,
@@ -112,7 +115,7 @@ export async function showLayersPanel() {
     const on = await isOn(id);
     const op = await opacityOf(id);
     rows.push(`<div class="layer-opt">
-      <div class="grow"><b>${esc(o.name)}</b><small>${esc(o.desc)}${o.legend ? ` · <a href="#" data-legend="${id}">legend</a>` : ''}</small></div>
+      <div class="grow"><b>${esc(o.name)}</b><small>${esc(o.desc)}${o.legend || o.legendHtml ? ` · <a href="#" data-legend="${id}">legend</a>` : ''}</small></div>
       <input type="range" min="0.15" max="1" step="0.05" value="${op}" data-op="${id}" aria-label="${esc(o.name)} opacity">
       <label class="switch"><input type="checkbox" data-ov="${id}" ${on ? 'checked' : ''}><span></span></label>
     </div>`);
@@ -136,7 +139,7 @@ export async function showLayersPanel() {
   p.el.querySelectorAll('[data-legend]').forEach(a => a.onclick = e => {
     e.preventDefault();
     const o = OVERLAYS[a.dataset.legend];
-    $('#legendBox', p.el).innerHTML = `<div class="section-title">${esc(o.name)} legend</div><img class="legend-img" src="${o.legend}" alt="Legend" loading="lazy">
+    $('#legendBox', p.el).innerHTML = `<div class="section-title">${esc(o.name)} legend</div>${o.legendHtml ? o.legendHtml() : `<img class="legend-img" src="${o.legend}" alt="Legend" loading="lazy">`}
       ${a.dataset.legend === 'gwp' ? '<p class="note">Colour = probable yield, hatch direction = probable well depth (&lt;30 m, 30–80 m, &gt;80 m). Mapped at 1:50,000 scale – use as a guide for the area, not for exact points.</p>' : ''}`;
     const chk = p.el.querySelector(`[data-ov="${a.dataset.legend}"]`);
     if (chk && !chk.checked) { chk.checked = true; setOn(a.dataset.legend, true); }
@@ -148,9 +151,9 @@ export async function enableOverlay(id, showLegend = false) {
   const o = OVERLAYS[id];
   if (!o) return;
   await setOn(id, true);
-  if (showLegend && o.legend) {
+  if (showLegend && (o.legend || o.legendHtml)) {
     popover(`<h3>${esc(o.name)}</h3><p class="small muted" style="margin:0">${esc(o.desc)} · layer turned on</p>
-      <img class="legend-img" src="${o.legend}" alt="Legend">
+      ${o.legendHtml ? o.legendHtml() : `<img class="legend-img" src="${o.legend}" alt="Legend">`}
       ${id === 'gwp' ? '<p class="note">Colour = probable yield, hatch direction = probable well depth (&lt;30 m, 30–80 m, &gt;80 m). Mapped at 1:50,000 scale, so read it for the area around your point, not the exact spot. Change opacity from the Layers button.</p>' : ''}`);
   } else toast(`${o.name} on`);
 }

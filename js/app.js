@@ -7,7 +7,7 @@ import { openExport } from './io.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 let mode = 'land';
 
 async function setMode(m, { initial = false } = {}) {
@@ -142,6 +142,7 @@ function openAbout() {
       <ul style="padding-left:18px;line-height:1.5">
         <li>Cadastral parcels, villages, geomorphology, soil, slope, elevation, drainage, water bodies – <b>TNGIS</b>, Government of Tamil Nadu (public map services).</li>
         <li>Ground Water Prospects – <b>NRSC / ISRO Bhuvan</b>.</li>
+        <li>Water levels in government observation wells – <b>Tamil Nadu Surface Water & Ground Water Department</b>, published on the National Water Data Portal (NWDP, non-commercial licence). Bundled with the app; refreshed when the app is updated.</li>
         <li>Satellite imagery – Esri World Imagery. Streets – © OpenStreetMap contributors. Place search – Nominatim.</li>
       </ul>
       <p class="note warn">Parcel boundaries and areas are from digitised maps and are not a legal survey. FMB sketches drawn here are not official documents. Groundwater indicators are screening aids only – consult a hydrogeologist and get a resistivity survey before drilling.</p>

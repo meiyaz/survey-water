@@ -5,7 +5,7 @@ A mobile-first web app (PWA) with two independent tools that share one map:
 | Mode | What it does | Data it uses |
 |---|---|---|
 | **Land** | Tap the map or use *Where I stand* to get the Tamil Nadu survey number, subdivision, village, taluk, district, area, ULPIN and an FMB-style sketch of the whole survey. Search by district → taluk → village → survey no. (e.g. `594/3E`). Save favourite lands. | TNGIS public GeoServer (cadastral `fmb_ulpin`, revenue villages) |
-| **Borewell** | GPS-averaged positions for existing borewells and candidate sites, with no survey or FMB linkage. Record depth, yield, pump, status, water-level readings and photos. Guide yourself back to a bore with compass + distance. *Check new site* rates a spot from landform, soil, slope, nearby streams and tanks, and spacing to your other bores. | Phone GPS; TNGIS thematic layers; ISRO Bhuvan groundwater-prospect map (visual overlay) |
+| **Borewell** | GPS-averaged positions for existing borewells and candidate sites, with no survey or FMB linkage. Record depth, yield, pump, status, water-level readings and photos. Guide yourself back to a bore with compass + distance. *Check new site* rates a spot from landform, soil, slope, nearby streams and tanks, nearby water levels, and spacing to your other bores. **Water depth** shows a layered profile of the ground at any spot: dry zone, seasonal zone, drought low and wet-all-year zone, estimated from the nearest government observation wells, with your own bores drawn alongside. | Phone GPS; TNGIS thematic layers; ISRO Bhuvan groundwater-prospect map (visual overlay); 5,166 government observation wells with monthly water levels (TN SW&GW Dept via NWDP, bundled) |
 
 All your data (borewells, readings, photos, saved lands) stays **on the phone** in IndexedDB. Use *Menu → Export / backup* to save KML, GeoJSON, CSV or a full JSON backup.
 
@@ -21,7 +21,7 @@ Open http://localhost:8765. GPS, the service worker and *Install* work on `local
 
 ## Put it on your phone (pick one; all free)
 
-Upload the whole folder: `index.html`, `manifest.webmanifest`, `sw.js`, `css/`, `js/`, `icons/`.
+Upload the whole folder: `index.html`, `manifest.webmanifest`, `sw.js`, `css/`, `js/`, `icons/`, `data/`.
 
 **Netlify Drop** (fastest, no account needed to try)
 1. Open https://app.netlify.com/drop on a laptop.
@@ -48,6 +48,18 @@ Allow **Location** when asked. For best GPS, stand in the open, keep the screen 
 
 Bump `VERSION` in `sw.js` (and `js/app.js`) when you change files. Installed copies download the new files in the background, show "Update ready – reopen the app to use it", and switch over the next time the app is opened.
 
+### Refreshing the water-level data
+
+`data/gw-tn.json` is a snapshot of the government observation wells (readings to June 2026 at the time of writing). The departments add readings every month; to refresh:
+
+```powershell
+python tools/build_groundwater.py
+```
+
+It downloads the two source tables from the National Water Data Portal (about 240 MB of CSV, into `gwraw/`, which git ignores), keeps wells with a reading in the last 30 months, and rewrites `data/gw-tn.json` (~1.6 MB, ~540 KB as served). Then bump `VERSION` and push.
+
+How the depth profile is worked out: for each well, the shallowest and deepest reading of each of the last 3 years gives the typical *after rains* and *summer* levels; the deepest reading of the last 5 years is the *drought* low; the trend is the slope of yearly median levels since 2020. At a point, up to 4 wells within 6 km (or within 2.5× the nearest well's distance when that is farther, up to 15 km) are blended by inverse distance², so the nearest well dominates. The depth scale is a square root, so shallow zones stay readable next to deep borewells.
+
 ## Files
 
 | File | Purpose |
@@ -57,6 +69,8 @@ Bump `VERSION` in `sw.js` (and `js/app.js`) when you change files. Installed cop
 | `js/map.js` | Leaflet map, basemaps, overlays, locate, pick-on-map, measure |
 | `js/land.js`, `js/sketch.js` | Land mode: parcel lookup, survey search, FMB sketch |
 | `js/bore.js`, `js/gps.js` | Borewell mode: GPS averaging, records, readings, guide, site check |
+| `js/groundwater.js` | Government water-level wells: map layer, well details and chart, depth estimate, layered depth profile |
+| `data/gw-tn.json`, `tools/build_groundwater.py` | Bundled water-level snapshot and the script that rebuilds it |
 | `js/sources.js` | TNGIS / Bhuvan requests (WMS, WFS, GetFeatureInfo) |
 | `js/geo.js` | Projection, area/distance, units (cents, acres, Ha.Are), coordinate parsing |
 | `js/db.js`, `js/io.js` | IndexedDB storage, export / backup / restore |
@@ -68,7 +82,9 @@ Bump `VERSION` in `sw.js` (and `js/app.js`) when you change files. Installed cop
 - **Not a legal record.** Survey boundaries and the FMB sketch are drawn from TNGIS GIS data, not the certified FMB. Use https://eservices.tn.gov.in for official Patta / Chitta / FMB.
 - **Coverage** depends on TNGIS: a few villages have no digitised parcels. Its server sometimes leaves a request hanging, so the app sends a backup request after 6 s (8 s for survey lists) and shows *Try again* only if nothing answers within 25–30 s.
 - **Groundwater prospects** from Bhuvan are shown as a coloured map with its legend. Depth and yield values are not readable outside Bhuvan's authorised access. A site rating is a screening aid, not a hydrogeological survey.
+- **Water depth is where water *stands*, not where a new bore will strike it.** The profile shows water levels in nearby government wells. In hard rock (most of Tamil Nadu), a new borewell's water comes from cracks whose depth varies from spot to spot, and levels can differ a lot within a few hundred metres. Use it with your own and neighbours' borewell records and a resistivity survey.
+- **Water-level licence:** the two source datasets are published under a non-commercial licence. Keep the credit in the app, and don't sell it or its data.
 - **GPS accuracy** depends on the phone and the sky view: 3–6 m is typical for averaged fixes on a good phone.
-- **Offline:** the app and any map tiles you have already viewed work without signal; new survey lookups need a connection.
+- **Offline:** the app and any map tiles you have already viewed work without signal; new survey lookups need a connection. The water-level data downloads the first time you open Borewell mode and is then kept for offline use.
 
-Map imagery © Esri, Maxar, Earthstar; streets © OpenStreetMap contributors; cadastral and thematic data © TNGIS, Government of Tamil Nadu; groundwater prospects © NRSC / ISRO Bhuvan.
+Map imagery © Esri, Maxar, Earthstar; streets © OpenStreetMap contributors; cadastral and thematic data © TNGIS, Government of Tamil Nadu; groundwater prospects © NRSC / ISRO Bhuvan; water levels © Tamil Nadu Surface Water & Ground Water Department, via the National Water Data Portal (NWDP).

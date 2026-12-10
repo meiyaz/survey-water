@@ -121,14 +121,14 @@ export function areaTable(rows, total, selected) {
 }
 
 /** Render an SVG string to a PNG File. */
-export async function svgToPng(svg, name, size = 2000) {
+export async function svgToPng(svg, name, size = 2000, height = size) {
   const img = new Image();
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   try {
     await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
     const c = document.createElement('canvas');
-    c.width = c.height = size;
-    c.getContext('2d').drawImage(img, 0, 0, size, size);
+    c.width = size; c.height = height;
+    c.getContext('2d').drawImage(img, 0, 0, size, height);
     const blob = await new Promise(r => c.toBlob(r, 'image/png'));
     return new File([blob], name, { type: 'image/png' });
   } finally { URL.revokeObjectURL(url); }
