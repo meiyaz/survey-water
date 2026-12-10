@@ -7,7 +7,7 @@ import { openExport } from './io.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 let mode = 'land';
 
 async function setMode(m, { initial = false } = {}) {

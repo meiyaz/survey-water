@@ -1,5 +1,5 @@
 // LandWell service worker: offline app shell, cached map tiles, last-known land lookups.
-const VERSION = 'v1.3.0';
+const VERSION = 'v1.4.0';
 const SHELL = `lw-shell-${VERSION}`;
 const TILES = 'lw-tiles-v1';
 const API = 'lw-api-v1';
@@ -8,7 +8,7 @@ const MAX_TILES = 4000;
 const SHELL_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/ui.js', 'js/map.js', 'js/geo.js', 'js/gps.js', 'js/db.js', 'js/sources.js',
-  'js/land.js', 'js/sketch.js', 'js/bore.js', 'js/io.js', 'js/districts.js', 'js/groundwater.js', 'js/pumptest.js',
+  'js/land.js', 'js/sketch.js', 'js/bore.js', 'js/io.js', 'js/districts.js', 'js/groundwater.js', 'js/pumptest.js', 'js/flowmap.js', 'js/pumpcalc.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
@@ -31,6 +31,7 @@ self.addEventListener('activate', e => {
 const isTile = u =>
   /arcgisonline\.com\/ArcGIS\/rest\/services\/.+\/tile\//.test(u.href) ||
   /tile\.openstreetmap\.org/.test(u.host) ||
+  /elevation-tiles-prod\/terrarium\//.test(u.pathname) ||
   (/(tngis\.tn\.gov\.in|nrsc\.gov\.in)$/.test(u.host) && /request=getmap/i.test(u.search));
 const isApi = u => u.host === 'tngis.tn.gov.in' && /request=(getfeatureinfo|getfeature)/i.test(u.search);
 
