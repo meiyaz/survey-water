@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LandWell – Survey &amp; Borewell Map</title>
+  <meta name="description" content="Find Tamil Nadu survey numbers and subdivisions on the map, draw FMB-style sketches, and map borewells with precise GPS.">
+  <meta name="theme-color" content="#0f5132">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="LandWell">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body data-mode="land">
+  <div id="map" aria-label="Map"></div>
+
+  <header class="topbar">
+    <form class="search" id="searchForm" role="search" autocomplete="off">
+      <input id="q" type="search" inputmode="search" placeholder="Search place or lat, lon" aria-label="Search place or coordinates">
+      <button type="submit" class="icon-btn" aria-label="Search" data-icon="search"></button>
+    </form>
+    <button class="icon-btn round" id="menuBtn" aria-label="Menu" data-icon="menu"></button>
+  </header>
+
+  <div id="crosshair" hidden aria-hidden="true"><span></span></div>
+  <div id="modeBanner" hidden></div>
+
+  <section id="sheet" data-state="peek" aria-live="polite">
+    <div class="fabs">
+      <button class="fab" id="layersBtn" aria-label="Map layers" data-icon="layers"></button>
+      <button class="fab" id="measureBtn" aria-label="Measure distance and area" data-icon="ruler"></button>
+      <button class="fab primary" id="locateBtn" aria-label="Show my location" data-icon="gps"></button>
+    </div>
+    <div class="grab" id="sheetGrab"><span></span></div>
+    <div class="sheet-body" id="sheetBody"></div>
+  </section>
+
+  <nav class="tabbar" aria-label="Mode">
+    <button data-mode="land" class="active"><i data-icon="parcel"></i><span>Land</span></button>
+    <button data-mode="bore"><i data-icon="well"></i><span>Borewell</span></button>
+  </nav>
+
+  <div id="toast" role="status"></div>
+  <div id="overlay" hidden></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

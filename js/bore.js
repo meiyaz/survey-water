@@ -1,0 +1,579 @@
+// Borewell mode: precise GPS marking, records, readings, photos, guide-to, new-site check.
+// Borewells are located purely by coordinates (no survey-number linkage).
+import { map, fitBounds, flyTo, getLastFix, pickOnMap, enableOverlay, isMeasuring } from './map.js';
+import { siteContext, prospectFromLandform } from './sources.js';
+import { db, uid, getSettings } from './db.js';
+import { sheet, panel, popover, toast, esc, icon, copyText, shareOrDownload, confirmBox, $, $$, vibrate, backLayer } from './ui.js';
+import { captureAveraged, quality, startCompass, keepAwake, watch, geoErrorText } from './gps.js';
+import { haversine, bearing, compass, fmtDist, fmtLatLon, toDMS, n0 } from './geo.js';
+
+export const STATUS = {
+  working: { label: 'Working', color: '#1d8f4e' },
+  low: { label: 'Low yield', color: '#e0a100' },
+  seasonal: { label: 'Seasonal', color: '#0288d1' },
+  dry: { label: 'Dry / failed', color: '#d32f2f' },
+  abandoned: { label: 'Abandoned / capped', color: '#6b7280' },
+  candidate: { label: 'Candidate site', color: '#8e24aa' },
+  recharge: { label: 'Recharge pit', color: '#00897b' },
+};
+const OWNERS = { mine: 'Mine', neighbour: 'Neighbour', public: 'Public / Govt' };
+const YIELD_UNITS = { inch: 'inch', lph: 'L/hr', lpm: 'L/min', gph: 'gal/hr' };
+
+let wells = [];
+let group, candMarker, guideLayer;
+let selectedId = null;
+let filter = 'all';
+let settings;
+
+export async function initBore() {
+  group = L.layerGroup().addTo(map);
+  settings = await getSettings();
+  await reload();
+  const lbl = () => map.getContainer().classList.toggle('no-labels', map.getZoom() < 16);
+  map.on('zoomend', lbl); lbl();
+}
+
+export async function reload() {
+  wells = (await db.all('wells')).sort((a, b) => (a.code || '').localeCompare(b.code || '', undefined, { numeric: true }));
+  renderMarkers();
+}
+export const getWells = () => wells;
+
+export function showBoreLayer(on) {
+  if (on) { if (!map.hasLayer(group)) group.addTo(map); }
+  else {
+    map.removeLayer(group);
+    if (candMarker) { map.removeLayer(candMarker); candMarker = null; }
+    stopGuide();
+  }
+}
+
+function renderMarkers() {
+  group.clearLayers();
+  for (const w of wells) {
+    const st = STATUS[w.status] || STATUS.working;
+    const m = L.marker([w.lat, w.lon], {
+      pane: 'wells',
+      icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="well-pin ${w.id === selectedId ? 'sel' : ''}"><div class="d ${w.status === 'candidate' ? 'cand' : ''}" style="background:${st.color}"></div><div class="lbl">${esc(w.code || '')}</div></div>` }),
+      zIndexOffset: w.id === selectedId ? 1000 : 0,
+    });
+    m.on('click', e => {
+      if (isMeasuring() || !$('#crosshair').hidden) { map.fire('click', { latlng: e.latlng }); return; }
+      L.DomEvent.stopPropagation(e); showWell(w.id);
+    });
+    m.addTo(group);
+  }
+}
+
+/* ---------- Units ---------- */
+const FT = 0.3048;
+const dU = () => settings.depthUnit === 'm' ? 'm' : 'ft';
+const showDepth = ft => ft == null || ft === '' ? '–' : settings.depthUnit === 'm' ? `${(ft * FT).toFixed(1)} m` : `${Math.round(ft)} ft`;
+const toInput = ft => ft == null || ft === '' ? '' : settings.depthUnit === 'm' ? +(ft * FT).toFixed(1) : +(+ft).toFixed(1);
+const fromInput = v => v === '' || v == null || isNaN(+v) ? null : settings.depthUnit === 'm' ? +v / FT : +v;
+const showYield = w => w.yield ? `${w.yield} ${YIELD_UNITS[w.yieldUnit] || ''}` : '–';
+
+/* ---------- Home / list ---------- */
+export async function boreHome(state = 'peek') {
+  settings = await getSettings();
+  selectedId = null; renderMarkers();
+  const counts = {};
+  wells.forEach(w => { counts[w.status] = (counts[w.status] || 0) + 1; });
+  const drilled = wells.filter(w => w.status !== 'candidate').length;
+  const fix = getLastFix();
+  const list = wells.filter(w => filter === 'all' || w.status === filter)
+    .map(w => ({ w, d: fix ? haversine([fix.lat, fix.lon], [w.lat, w.lon]) : null }))
+    .sort((a, b) => (a.d != null && b.d != null ? a.d - b.d : 0));
+  const chips = [['all', `All ${wells.length}`], ...Object.entries(STATUS).filter(([k]) => counts[k]).map(([k, s]) => [k, `${s.label} ${counts[k]}`])];
+  sheet.show(`<div class="sh-head"><h2>Borewells<span class="sub">${wells.length ? `${drilled} recorded · ${counts.working || 0} working${counts.candidate ? ` · ${counts.candidate} candidate site${counts.candidate > 1 ? 's' : ''}` : ''}` : 'Mark wells by precise GPS, plan new points'}</span></h2>
+      <button class="sh-close" data-a="list" aria-label="List">${icon('list')}</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn water" data-a="add">${icon('plus')} Add borewell</button><button class="btn" data-a="site">${icon('site')} Check new site</button></div>
+    ${wells.length ? `<div class="chips" style="margin-top:12px">${chips.map(([k, l]) => `<button class="chip ${filter === k ? 'on' : ''}" data-f="${k}">${esc(l)}</button>`).join('')}</div>
+    <ul class="list">${list.map(({ w, d }) => `<li data-id="${w.id}"><span class="swatch" style="background:${(STATUS[w.status] || STATUS.working).color}"></span>
+      <div class="grow"><div class="t">${esc(w.code)}${w.name ? ` · ${esc(w.name)}` : ''}</div>
+      <div class="s">${w.status === 'candidate' ? `Site check: ${esc(w.site?.rating?.level || 'not run')}` : `${esc((STATUS[w.status] || {}).label || '')} · ${showDepth(w.depthFt)} deep · ${showYield(w)}`}</div></div>
+      <div class="r">${d != null ? fmtDist(d) : ''}<br>${w.acc ? `±${w.acc < 10 ? w.acc.toFixed(1) : Math.round(w.acc)} m` : ''}</div></li>`).join('') || '<li class="empty">None in this filter</li>'}</ul>
+    <div class="row"><button class="btn ghost" data-a="fit">${icon('target')} Show all on map</button></div>`
+    : `<p class="note">Tip: stand next to each existing borewell and tap <b>Add borewell</b>. The app averages many GPS readings for a precise point, so you can find a buried or capped bore again later.</p>`}`, state);
+  const b = sheet.body;
+  b.querySelector('[data-a="add"]').onclick = addWell;
+  b.querySelector('[data-a="site"]').onclick = checkSite;
+  b.querySelector('[data-a="list"]').onclick = () => sheet.set(sheet.state === 'peek' ? 'half' : 'peek');
+  b.querySelector('[data-a="fit"]')?.addEventListener('click', fitAll);
+  b.querySelectorAll('[data-f]').forEach(c => c.onclick = () => { filter = c.dataset.f; boreHome('half'); });
+  b.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => showWell(li.dataset.id, { fly: true }));
+}
+
+export function fitAll() {
+  if (!wells.length) return;
+  if (wells.length === 1) return flyTo([wells[0].lat, wells[0].lon], 18);
+  fitBounds(L.latLngBounds(wells.map(w => [w.lat, w.lon])), 18);
+}
+
+/* ---------- Marking a position ---------- */
+function choosePlacement(title) {
+  return new Promise(resolve => {
+    let chosen = false;
+    const p = popover(`<h3>${esc(title)}</h3>
+      <ul class="menu-list">
+        <li><button data-m="gps">${icon('gps')}<span><b>I am at the spot – use precise GPS</b><br><span class="small muted">Averages ${settings.gpsSeconds} s of readings. Best accuracy.</span></span></button></li>
+        <li><button data-m="map">${icon('target')}<span><b>Pick on the map</b><br><span class="small muted">Place a crosshair on the satellite image.</span></span></button></li>
+      </ul>`, { onClose: () => { if (!chosen) resolve(null); } });
+    p.el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { chosen = true; p.close(); resolve(b.dataset.m); });
+  });
+}
+
+async function captureGps(title) {
+  settings = await getSettings();
+  window.__keepGps = true;
+  const release = await keepAwake();
+  const layer = L.layerGroup().addTo(map);
+  let avg, ring, flown = false;
+  const body = sheet.show(`<div class="sh-head"><h2>${esc(title)}<span class="sub">Stand right next to the spot, hold the phone steady at waist height, open sky above.</span></h2></div>
+    <div class="gps-meter"><div class="acc" id="gAcc">–</div><div class="q q-poor" id="gQ">Waiting for GPS…</div></div>
+    <div class="progress"><span id="gBar"></span></div>
+    <div class="grid3"><div class="stat"><b id="gN">0</b><small>readings used</small></div><div class="stat"><b id="gBest">–</b><small>best (±m)</small></div><div class="stat"><b id="gT">0 s</b><small>of ${settings.gpsSeconds} s</small></div></div>
+    <p class="small muted" id="gCoord" style="text-align:center;margin:10px 0 0">&nbsp;</p>
+    <div class="row" style="margin-top:12px"><button class="btn ghost" data-a="cancel">Cancel</button><button class="btn water" data-a="use" disabled>${icon('check')} Use this point</button></div>`, 'half');
+  const cap = captureAveraged({
+    seconds: settings.gpsSeconds,
+    onUpdate: st => {
+      const r = st.result;
+      $('#gT', body).textContent = `${Math.floor(st.elapsed)} s`;
+      $('#gBar', body).style.width = `${Math.min(100, (st.elapsed / st.seconds) * 100)}%`;
+      if (st.last) L.marker([st.last.lat, st.last.lon], { icon: L.divIcon({ className: '', html: '<div class="sample-dot"></div>', iconSize: [0, 0] }), interactive: false }).addTo(layer);
+      if (!r) { if (st.last) $('#gQ', body).textContent = `Settling… ±${Math.round(st.last.acc)} m`; return; }
+      const q = quality(r.acc);
+      $('#gAcc', body).textContent = `±${r.acc < 10 ? r.acc.toFixed(1) : Math.round(r.acc)} m`;
+      const gq = $('#gQ', body); gq.textContent = q.label; gq.className = `q ${q.cls}`;
+      $('#gN', body).textContent = r.n;
+      $('#gBest', body).textContent = r.bestAcc.toFixed(1);
+      $('#gCoord', body).textContent = fmtLatLon(r.lat, r.lon, 7);
+      $('[data-a="use"]', body).disabled = r.n < 3;
+      if (!avg) {
+        ring = L.circle([r.lat, r.lon], { radius: r.acc, color: '#0369a1', weight: 2, fillOpacity: 0.1, interactive: false }).addTo(layer);
+        avg = L.circleMarker([r.lat, r.lon], { radius: 7, color: '#fff', weight: 3, fillColor: '#0369a1', fillOpacity: 1, interactive: false }).addTo(layer);
+      } else { avg.setLatLng([r.lat, r.lon]); ring.setLatLng([r.lat, r.lon]).setRadius(r.acc); }
+      if (!flown) { flown = true; flyTo([r.lat, r.lon], 19); }
+    },
+  });
+  const bl = backLayer(() => cap.stop(false));
+  $('[data-a="cancel"]', body).onclick = () => cap.stop(false);
+  $('[data-a="use"]', body).onclick = () => cap.stop(true);
+  try {
+    const r = await cap.done;
+    vibrate([30, 40, 30]);
+    return { lat: r.lat, lon: r.lon, acc: +r.acc.toFixed(2), method: 'gps-avg', n: r.n, rms: +r.rms.toFixed(2), alt: r.alt != null ? Math.round(r.alt) : null, samples: r.samples };
+  } catch (e) {
+    if (e.message !== 'cancelled') toast(e.message, 4500);
+    return null;
+  } finally {
+    release(); window.__keepGps = false; map.removeLayer(layer); bl.close();
+  }
+}
+
+async function pickPosition(title) {
+  const ll = await pickOnMap({
+    title,
+    html: `<div class="sh-head"><h2>Pick on map<span class="sub" id="pkC">Move the map</span></h2></div>
+      <div class="row" style="margin-top:8px"><button class="btn ghost" data-pick="cancel">Cancel</button><button class="btn water" data-pick="ok">${icon('check')} Place here</button></div>`,
+    onMove: (p, body) => { const el = $('#pkC', body); if (el) el.textContent = fmtLatLon(p.lat, p.lng, 6); },
+  });
+  return ll ? { lat: ll.lat, lon: ll.lng, acc: null, method: 'map' } : null;
+}
+
+async function getPosition(title) {
+  const how = await choosePlacement(title);
+  if (!how) return null;
+  if (how === 'map' && map.getZoom() < 17) {
+    const f = getLastFix();
+    if (f) map.setView([f.lat, f.lon], 18);
+    else toast('Zoom in close on the satellite image for accuracy', 3500);
+  }
+  return how === 'gps' ? captureGps(title) : pickPosition('Put the crosshair exactly on the spot');
+}
+
+/* ---------- Add / edit ---------- */
+function nextCode(prefix = 'BW') {
+  const nums = wells.map(w => +(String(w.code || '').match(new RegExp(`^${prefix}-(\\d+)$`))?.[1] || 0));
+  return `${prefix}-${String(Math.max(0, ...nums) + 1).padStart(2, '0')}`;
+}
+
+async function addWell() {
+  settings = await getSettings();
+  const pos = await getPosition('Mark borewell');
+  if (!pos) return boreHome();
+  openForm({ status: 'working', owner: 'mine', yieldUnit: 'inch', ...pos });
+}
+
+function field(label, inner) { return `<label class="field"><span>${label}</span>${inner}</label>`; }
+
+function openForm(w) {
+  const isNew = !w.id;
+  if (isNew) w.code = w.code || nextCode(w.status === 'candidate' ? 'SITE' : 'BW');
+  const status = w.status || 'working';
+  const pn = panel({
+    title: isNew ? (status === 'candidate' ? 'Save candidate site' : 'New borewell') : `Edit ${w.code}`,
+    body: `
+      <div class="section-title" style="margin-top:6px">Status</div>
+      <div class="status-grid">${Object.entries(STATUS).map(([k, s]) => `<button type="button" data-st="${k}" class="${k === status ? 'on' : ''}"><span class="dot" style="background:${s.color}"></span>${s.label}</button>`).join('')}</div>
+      <div class="grid2">${field('ID', `<input id="fCode" value="${esc(w.code)}" autocapitalize="characters">`)}${field('Name / landmark', `<input id="fName" value="${esc(w.name || '')}" placeholder="e.g. near coconut shed">`)}</div>
+      <div class="field"><span>Owner</span><div class="seg" id="fOwner">${Object.entries(OWNERS).map(([k, l]) => `<button type="button" data-v="${k}" class="${(w.owner || 'mine') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div id="drillFields">
+        <div class="section-title">Drilling</div>
+        <div class="grid2">${field('Drilled on', `<input id="fDate" type="date" value="${esc(w.drilledOn || '')}">`)}${field(`Total depth (${dU()})`, `<input id="fDepth" type="number" inputmode="decimal" value="${toInput(w.depthFt)}">`)}</div>
+        <div class="grid2">${field(`Casing depth (${dU()})`, `<input id="fCasing" type="number" inputmode="decimal" value="${toInput(w.casingFt)}">`)}${field(`Water first found at (${dU()})`, `<input id="fFirst" type="number" inputmode="decimal" value="${toInput(w.firstWaterFt)}">`)}</div>
+        <div class="grid2">${field('Diameter (inch)', `<select id="fDia">${['', '4.5', '5', '6', '6.5', '7', '8', '10', '12'].map(v => `<option ${String(w.diaIn || '') === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}${field('Drilling cost (₹)', `<input id="fCost" type="number" inputmode="numeric" value="${esc(w.costRs ?? '')}">`)}</div>
+        ${field('Driller / rig', `<input id="fRig" value="${esc(w.contractor || '')}">`)}
+        <div class="section-title">Water</div>
+        <div class="grid2">${field(`Water level from ground (${dU()})`, `<input id="fSwl" type="number" inputmode="decimal" value="${toInput(w.swlFt)}">`)}
+          <label class="field"><span>Yield</span><div class="inline"><input id="fYield" type="number" inputmode="decimal" value="${esc(w.yield ?? '')}"><select id="fYU" class="unit">${Object.entries(YIELD_UNITS).map(([k, l]) => `<option value="${k}" ${(w.yieldUnit || 'inch') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></label></div>
+        <div class="grid2">${field('TDS (ppm)', `<input id="fTds" type="number" inputmode="numeric" value="${esc(w.tds ?? '')}">`)}${field('Taste', `<select id="fTaste">${['', 'Sweet', 'Slightly salty', 'Salty', 'Hard', 'Iron / colour', 'Other'].map(v => `<option ${w.taste === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}</div>
+        <div class="section-title">Pump</div>
+        <div class="grid2">${field('Motor (HP)', `<input id="fHp" type="number" inputmode="decimal" value="${esc(w.motorHp ?? '')}">`)}${field(`Pump set at (${dU()})`, `<input id="fPump" type="number" inputmode="decimal" value="${toInput(w.pumpFt)}">`)}</div>
+      </div>
+      ${field('Notes', `<textarea id="fNotes" placeholder="Rock type, fractures, failures, repairs…">${esc(w.notes || '')}</textarea>`)}
+      <div class="section-title">Location</div>
+      <div class="card"><dl class="kv"><dt>Lat, Lon</dt><dd class="mono" id="fLL">${fmtLatLon(w.lat, w.lon, 7)}</dd><dt>Accuracy</dt><dd id="fAcc">${accText(w)}</dd></dl>
+        <div class="row" style="margin-top:10px"><button type="button" class="btn small" data-a="regps">${icon('gps')} Re-capture GPS</button><button type="button" class="btn small" data-a="remap">${icon('target')} Adjust on map</button></div></div>`,
+    foot: `<button class="btn ghost" data-a="cancel">Cancel</button><button class="btn water" data-a="save">${icon('check')} Save</button>`,
+  });
+  const el = pn.el;
+  let st = status;
+  const toggleDrill = () => { $('#drillFields', el).hidden = st === 'candidate'; };
+  toggleDrill();
+  $$('[data-st]', el).forEach(b => b.onclick = () => { st = b.dataset.st; $$('[data-st]', el).forEach(x => x.classList.toggle('on', x === b)); toggleDrill(); });
+  let owner = w.owner || 'mine';
+  $$('#fOwner button', el).forEach(b => b.onclick = () => { owner = b.dataset.v; $$('#fOwner button', el).forEach(x => x.classList.toggle('on', x === b)); });
+  const pos = { lat: w.lat, lon: w.lon, acc: w.acc, method: w.method, n: w.n, rms: w.rms, alt: w.alt, samples: w.samples };
+  const updPos = p => { Object.assign(pos, p); $('#fLL', el).textContent = fmtLatLon(pos.lat, pos.lon, 7); $('#fAcc', el).textContent = accText(pos); };
+  // Re-positioning temporarily hides the form panel
+  $('[data-a="regps"]', el).onclick = async () => { el.hidden = true; const p = await captureGps('Re-capture position'); el.hidden = false; if (p) updPos(p); };
+  $('[data-a="remap"]', el).onclick = async () => {
+    el.hidden = true; map.setView([pos.lat, pos.lon], Math.max(map.getZoom(), 19));
+    const p = await pickPosition('Put the crosshair exactly on the spot'); el.hidden = false; if (p) updPos(p);
+  };
+  $('[data-a="cancel"]', el).onclick = () => pn.close();
+  $('[data-a="save"]', el).onclick = async () => {
+    const num = id => { const v = $(id, el).value; return v === '' ? null : +v; };
+    const rec = {
+      ...w, ...pos,
+      id: w.id || uid(), code: $('#fCode', el).value.trim() || nextCode(), name: $('#fName', el).value.trim(), status: st, owner,
+      drilledOn: $('#fDate', el).value || null, depthFt: fromInput($('#fDepth', el).value), casingFt: fromInput($('#fCasing', el).value),
+      firstWaterFt: fromInput($('#fFirst', el).value), diaIn: $('#fDia', el).value || null, costRs: num('#fCost'), contractor: $('#fRig', el).value.trim(),
+      swlFt: fromInput($('#fSwl', el).value), yield: num('#fYield'), yieldUnit: $('#fYU', el).value, tds: num('#fTds'), taste: $('#fTaste', el).value || null,
+      motorHp: num('#fHp'), pumpFt: fromInput($('#fPump', el).value), notes: $('#fNotes', el).value.trim(),
+      createdAt: w.createdAt || Date.now(), updatedAt: Date.now(),
+    };
+    await db.put('wells', rec);
+    await reload();
+    pn.close();
+    toast(isNew ? `${rec.code} saved` : 'Saved');
+    showWell(rec.id, { fly: true });
+  };
+}
+
+function accText(w) {
+  if (w.method === 'map') return 'Placed on map';
+  if (w.acc == null) return '–';
+  const q = quality(w.acc);
+  return `±${w.acc < 10 ? w.acc.toFixed(1) : Math.round(w.acc)} m · ${q.label}${w.n ? ` · ${w.n} readings` : ''}`;
+}
+
+/* ---------- Detail ---------- */
+export async function showWell(id, { fly = false } = {}) {
+  settings = await getSettings();
+  const w = wells.find(x => x.id === id);
+  if (!w) return boreHome();
+  selectedId = id; renderMarkers();
+  if (candMarker) { map.removeLayer(candMarker); candMarker = null; }
+  const st = STATUS[w.status] || STATUS.working;
+  const readings = (await db.byIndex('readings', 'wellId', id)).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const photos = await db.byIndex('photos', 'wellId', id);
+  const fix = getLastFix();
+  const dist = fix ? haversine([fix.lat, fix.lon], [w.lat, w.lon]) : null;
+  const cand = w.status === 'candidate';
+  const lastR = readings[readings.length - 1];
+
+  sheet.show(`<div class="sh-head"><h2>${esc(w.code)}${w.name ? ` · ${esc(w.name)}` : ''}<span class="sub"><span class="pill"><span class="dot" style="background:${st.color}"></span>${st.label}</span> ${OWNERS[w.owner] ? `· ${OWNERS[w.owner]}` : ''}${dist != null ? ` · ${fmtDist(dist)} away` : ''}</span></h2>
+      <button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn water" data-a="guide">${icon('nav')} Find it</button>
+      <button class="btn" data-a="nav">${icon('pin')} Google Maps</button>
+      <button class="btn" data-a="edit">${icon('edit')} Edit</button>
+    </div>
+    ${cand ? siteSummaryHtml(w.site) : `<div class="grid3" style="margin-top:10px">
+      <div class="stat"><b>${showDepth(w.depthFt)}</b><small>depth</small></div>
+      <div class="stat"><b>${showDepth(lastR?.swlFt ?? w.swlFt)}</b><small>water level</small></div>
+      <div class="stat"><b>${showYield(lastR?.yield ? lastR : w)}</b><small>yield</small></div></div>`}
+    ${cand ? '' : `<div class="section-title">Readings</div>
+      ${readings.length > 1 ? sparkline(readings) : ''}
+      ${readings.length ? `<ul class="list">${readings.slice(-4).reverse().map(r => `<li data-r="${r.id}"><div class="grow"><div class="t">${esc(r.date)}</div><div class="s">${r.swlFt != null ? `Water level ${showDepth(r.swlFt)}` : ''}${r.yield ? ` · ${showYield(r)}` : ''}${r.tds ? ` · TDS ${r.tds}` : ''}${r.note ? ` · ${esc(r.note)}` : ''}</div></div><div class="r"><button class="btn small danger" data-rdel="${r.id}" aria-label="Delete reading">${icon('trash')}</button></div></li>`).join('')}</ul>` : '<p class="hint">Log water level / yield every few months to see the trend.</p>'}
+      <button class="btn" style="width:100%" data-a="reading">${icon('chart')} Add reading</button>`}
+    <div class="section-title">Photos</div>
+    <div class="photos">${photos.map(p => `<img data-ph="${p.id}" alt="Photo" src="${URL.createObjectURL(p.blob)}">`).join('')}<label class="add">${icon('camera')}<input type="file" accept="image/*" capture="environment" hidden data-a="photo"></label></div>
+    <dl class="kv card">
+      <dt>Lat, Lon</dt><dd class="mono"><a href="#" data-a="copy">${fmtLatLon(w.lat, w.lon, 7)}</a></dd>
+      <dt>DMS</dt><dd>${toDMS(w.lat, w.lon)}</dd>
+      <dt>Accuracy</dt><dd>${accText(w)}</dd>
+      ${w.alt != null ? `<dt>GPS altitude</dt><dd>${w.alt} m</dd>` : ''}
+      ${cand ? '' : `<dt>Drilled on</dt><dd>${esc(w.drilledOn || '–')}</dd>
+      <dt>Casing</dt><dd>${showDepth(w.casingFt)}</dd>
+      <dt>Water first found</dt><dd>${showDepth(w.firstWaterFt)}</dd>
+      <dt>Diameter</dt><dd>${w.diaIn ? `${esc(w.diaIn)}″` : '–'}</dd>
+      <dt>Motor</dt><dd>${w.motorHp ? `${w.motorHp} HP` : '–'}${w.pumpFt ? ` at ${showDepth(w.pumpFt)}` : ''}</dd>
+      <dt>Water quality</dt><dd>${[w.tds ? `TDS ${w.tds} ppm` : '', w.taste || ''].filter(Boolean).join(' · ') || '–'}</dd>
+      <dt>Cost</dt><dd>${w.costRs ? `₹${n0(w.costRs)}` : '–'}</dd>
+      <dt>Driller</dt><dd>${esc(w.contractor || '–')}</dd>`}
+      <dt>Recorded</dt><dd>${new Date(w.createdAt).toLocaleDateString('en-IN')}</dd>
+    </dl>
+    ${w.notes ? `<div class="note" style="white-space:pre-wrap">${esc(w.notes)}</div>` : ''}
+    <div class="row">
+      ${cand ? `<button class="btn" data-a="recheck">${icon('site')} Re-check site</button>` : ''}
+      <button class="btn" data-a="share">${icon('share')} Share</button>
+      <button class="btn danger" data-a="del">${icon('trash')} Delete</button>
+    </div>`, 'half');
+  if (fly) flyTo([w.lat, w.lon], 18);
+
+  const b = sheet.body;
+  b.querySelector('[data-a="close"]').onclick = () => boreHome();
+  b.querySelector('[data-a="guide"]').onclick = () => startGuide(w);
+  b.querySelector('[data-a="nav"]').onclick = () => window.open(`https://www.google.com/maps/dir/?api=1&destination=${w.lat.toFixed(7)},${w.lon.toFixed(7)}`, '_blank');
+  b.querySelector('[data-a="edit"]').onclick = () => openForm({ ...w });
+  b.querySelector('[data-a="copy"]').onclick = e => { e.preventDefault(); copyText(fmtLatLon(w.lat, w.lon, 7)); };
+  b.querySelector('[data-a="reading"]')?.addEventListener('click', () => addReading(w));
+  b.querySelector('[data-a="recheck"]')?.addEventListener('click', () => runSiteCheck(w.lat, w.lon, { acc: w.acc, existing: w }));
+  b.querySelectorAll('[data-rdel]').forEach(x => x.onclick = async e => {
+    e.stopPropagation();
+    if (await confirmBox('Delete this reading?', { ok: 'Delete', danger: true })) { await db.del('readings', x.dataset.rdel); showWell(id); }
+  });
+  b.querySelector('[data-a="photo"]').onchange = async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const blob = await shrinkImage(file);
+    await db.put('photos', { id: uid(), wellId: id, blob, t: Date.now() });
+    showWell(id);
+  };
+  b.querySelectorAll('[data-ph]').forEach(img => img.onclick = () => viewPhoto(img.src, img.dataset.ph, id));
+  b.querySelector('[data-a="share"]').onclick = () => shareOrDownload({
+    title: `${w.code} ${w.name || ''}`.trim(),
+    text: `${w.code}${w.name ? ` – ${w.name}` : ''} (${st.label})${w.depthFt ? `\nDepth ${showDepth(w.depthFt)}` : ''}${w.yield ? `, yield ${showYield(w)}` : ''}\n${fmtLatLon(w.lat, w.lon, 7)} (${accText(w)})`,
+    url: `https://www.google.com/maps?q=${w.lat.toFixed(7)},${w.lon.toFixed(7)}`,
+  });
+  b.querySelector('[data-a="del"]').onclick = async () => {
+    if (!(await confirmBox(`Delete ${w.code} with its readings and photos? This cannot be undone.`, { ok: 'Delete', danger: true }))) return;
+    await db.del('wells', id);
+    await db.delWhere('readings', 'wellId', id);
+    await db.delWhere('photos', 'wellId', id);
+    await reload();
+    toast('Deleted');
+    boreHome();
+  };
+}
+
+function sparkline(rs) {
+  const pts = rs.filter(r => r.swlFt != null && r.date);
+  if (pts.length < 2) return '';
+  const t = pts.map(r => new Date(r.date).getTime()), v = pts.map(r => r.swlFt);
+  const t0 = Math.min(...t), t1 = Math.max(...t), v0 = Math.min(...v), v1 = Math.max(...v);
+  const X = x => 8 + ((x - t0) / Math.max(1, t1 - t0)) * 284, Y = y => 10 + ((y - v0) / Math.max(1e-6, v1 - v0)) * 50; // deeper = lower
+  const d = pts.map((r, i) => `${i ? 'L' : 'M'}${X(t[i]).toFixed(1)},${Y(v[i]).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="Water level trend">
+    <path d="${d}" fill="none" stroke="#0369a1" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+    ${pts.map((r, i) => `<circle cx="${X(t[i]).toFixed(1)}" cy="${Y(v[i]).toFixed(1)}" r="3" fill="#0369a1"/>`).join('')}</svg>
+    <div class="small muted" style="display:flex;justify-content:space-between"><span>Water level: shallowest ${showDepth(v0)}</span><span>deepest ${showDepth(v1)}</span></div>`;
+}
+
+function addReading(w) {
+  const today = new Date().toISOString().slice(0, 10);
+  const p = popover(`<h3>Reading · ${esc(w.code)}</h3>
+    <div class="grid2">${field('Date', `<input id="rDate" type="date" value="${today}">`)}${field(`Water level (${dU()})`, `<input id="rSwl" type="number" inputmode="decimal">`)}</div>
+    <label class="field"><span>Yield</span><div class="inline"><input id="rY" type="number" inputmode="decimal"><select id="rYU" class="unit">${Object.entries(YIELD_UNITS).map(([k, l]) => `<option value="${k}" ${(w.yieldUnit || 'inch') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></label>
+    <div class="grid2">${field('TDS (ppm)', '<input id="rTds" type="number" inputmode="numeric">')}${field('Note', '<input id="rNote" placeholder="e.g. after rain">')}</div>
+    <div class="row"><button class="btn ghost" data-a="c">Cancel</button><button class="btn water" data-a="s">Save</button></div>`);
+  p.el.querySelector('[data-a="c"]').onclick = () => p.close();
+  p.el.querySelector('[data-a="s"]').onclick = async () => {
+    const v = id => $(id, p.el).value;
+    await db.put('readings', {
+      id: uid(), wellId: w.id, date: v('#rDate') || today, swlFt: fromInput(v('#rSwl')), yield: v('#rY') === '' ? null : +v('#rY'), yieldUnit: v('#rYU'),
+      tds: v('#rTds') === '' ? null : +v('#rTds'), note: v('#rNote').trim(),
+    });
+    p.close();
+    showWell(w.id);
+  };
+}
+
+async function shrinkImage(file, max = 1400) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.78));
+  } catch { return file; }
+}
+
+function viewPhoto(src, pid, wellId) {
+  const pn = panel({ title: 'Photo', body: `<img src="${src}" alt="Borewell photo" style="width:100%;border-radius:12px">`, foot: `<button class="btn danger" data-a="del">${icon('trash')} Delete photo</button>` });
+  pn.foot.querySelector('[data-a="del"]').onclick = async () => {
+    if (!(await confirmBox('Delete this photo?', { ok: 'Delete', danger: true }))) return;
+    await db.del('photos', pid); pn.close(); showWell(wellId);
+  };
+}
+
+/* ---------- Guide to a borewell ---------- */
+let guideStop = null;
+function stopGuide() { guideStop?.(); guideStop = null; }
+
+async function startGuide(w) {
+  stopGuide();
+  window.__keepGps = true;
+  const release = await keepAwake();
+  guideLayer = L.layerGroup().addTo(map);
+  const target = [w.lat, w.lon];
+  let heading = null, lastFix = null, arrived = false, fitted = false;
+  const body = sheet.show(`<div class="sh-head"><h2>Finding ${esc(w.code)}<span class="sub" id="gdSub">Waiting for GPS…</span></h2>
+      <button class="sh-close" data-a="stop" aria-label="Stop">${icon('close')}</button></div>
+    <div class="guide"><svg class="arrow" id="gdArrow" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="#e0f0fa"/><path d="M50 10 L72 70 L50 58 L28 70 Z" fill="#0369a1"/></svg>
+      <div class="dist" id="gdDist">–</div><div class="muted" id="gdDir">&nbsp;</div></div>
+    <p class="note" id="gdNote">Hold the phone flat. The arrow uses the compass; if it seems off, wave the phone in a figure-8 to calibrate.</p>
+    <button class="btn" style="width:100%" data-a="stop">Stop</button>`, 'half');
+  const update = () => {
+    if (!lastFix) return;
+    const me = [lastFix.lat, lastFix.lon];
+    const d = haversine(me, target), br = bearing(me, target);
+    const h = heading ?? (lastFix.speed > 0.8 && lastFix.heading != null ? lastFix.heading : null);
+    $('#gdArrow', body).style.transform = `rotate(${h != null ? br - h : br}deg)`;
+    $('#gdDist', body).textContent = fmtDist(d);
+    $('#gdDir', body).textContent = `${Math.round(br)}° ${compass(br)}${h == null ? ' · arrow shows direction from North (no compass)' : ''}`;
+    $('#gdSub', body).textContent = `Your GPS ±${Math.round(lastFix.acc)} m · point ${accText(w)}`;
+    const near = d <= Math.max(3, lastFix.acc * 0.8 + (w.acc || 0));
+    if (near && !arrived) { arrived = true; vibrate([60, 60, 60]); $('#gdNote', body).innerHTML = '<b>You are at the spot</b> (within GPS accuracy). Look around within a couple of metres.'; }
+    if (!near && d > 8) arrived = false;
+    guideLayer.clearLayers();
+    L.polyline([me, target], { color: '#0369a1', weight: 3, dashArray: '6 6', interactive: false }).addTo(guideLayer);
+    if (!fitted) { fitted = true; fitBounds(L.latLngBounds([me, target]), 19); }
+  };
+  const stopWatch = watch(f => { lastFix = f; update(); }, e => toast(geoErrorText(e), 4500));
+  const stopCompass = await startCompass(h => { heading = h; update(); });
+  const bl = backLayer(() => end(true));
+  function end(fromBack) {
+    stopWatch(); stopCompass(); release(); window.__keepGps = false;
+    if (guideLayer) { map.removeLayer(guideLayer); guideLayer = null; }
+    guideStop = null;
+    if (!fromBack) bl.close();
+  }
+  guideStop = () => end(false);
+  body.querySelectorAll('[data-a="stop"]').forEach(x => x.onclick = () => { end(false); showWell(w.id); });
+}
+
+/* ---------- New site check ---------- */
+async function checkSite() {
+  settings = await getSettings();
+  const pos = await getPosition('Check a new borewell site');
+  if (!pos) return boreHome();
+  runSiteCheck(pos.lat, pos.lon, { acc: pos.acc, pos });
+}
+
+function localStats(lat, lon, excludeId) {
+  const drilled = wells.filter(w => w.id !== excludeId && !['candidate', 'recharge'].includes(w.status))
+    .map(w => ({ w, d: haversine([lat, lon], [w.lat, w.lon]) })).sort((a, b) => a.d - b.d);
+  const near = drilled.filter(x => x.d <= 500);
+  const ok = near.filter(x => ['working', 'seasonal'].includes(x.w.status)).length;
+  const low = near.filter(x => x.w.status === 'low').length;
+  const dry = near.filter(x => x.w.status === 'dry').length;
+  const judged = ok + low + dry;
+  const avg = arr => (arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null);
+  return {
+    nearest: drilled[0] || null, n: near.length, ok, low, dry, judged,
+    rate: judged ? (ok + 0.5 * low) / judged : null,
+    avgDepthOk: avg(near.filter(x => ['working', 'seasonal', 'low'].includes(x.w.status) && x.w.depthFt).map(x => x.w.depthFt)),
+    avgSwl: avg(near.filter(x => x.w.swlFt != null).map(x => x.w.swlFt)),
+  };
+}
+
+function rate(ctx, loc) {
+  const pr = prospectFromLandform(ctx.geomorph);
+  let score = pr?.score ?? 1.5;
+  const reasons = [];
+  if (pr?.why) reasons.push([pr.score >= 2 ? '+' : pr.score >= 1.4 ? '•' : '–', `Landform: ${pr.why}`]);
+  if (ctx.slope != null) {
+    if (ctx.slope > 8) { score -= 0.7; reasons.push(['–', `Steep slope (${ctx.slope.toFixed(1)}°) – water runs off, low recharge`]); }
+    else if (ctx.slope > 3) { score -= 0.3; reasons.push(['•', `Moderate slope (${ctx.slope.toFixed(1)}°)`]); }
+    else reasons.push(['+', `Gentle slope (${ctx.slope.toFixed(1)}°) – good for recharge`]);
+  }
+  if (ctx.drainage && ctx.drainage.dist < 100) { score += 0.3; reasons.push(['+', `Stream line ${fmtDist(ctx.drainage.dist)} away – streams often follow rock fractures`]); }
+  if (ctx.water && ctx.water.dist < 500) { score += 0.3; reasons.push(['+', `${ctx.water.name} ${fmtDist(ctx.water.dist)} away – recharge source`]); }
+  if (loc.judged >= 3) {
+    score += (loc.rate - 0.5) * 1.6;
+    reasons.push([loc.rate >= 0.6 ? '+' : loc.rate >= 0.4 ? '•' : '–', `${loc.ok} of ${loc.judged} recorded wells within 500 m are working${loc.low ? ` (+${loc.low} low yield)` : ''}`]);
+  } else if (loc.judged) {
+    reasons.push(['•', `Only ${loc.judged} recorded well(s) within 500 m – add neighbours' wells for a better local picture`]);
+  }
+  if (loc.nearest && loc.nearest.d < settings.spacingM) reasons.push(['–', `Only ${fmtDist(loc.nearest.d)} from ${loc.nearest.w.code} – may interfere (your limit: ${settings.spacingM} m)`]);
+  score = Math.max(0, Math.min(3.5, score));
+  const level = !pr && ctx.slope == null ? 'Unknown' : score >= 2.4 ? 'Favourable' : score >= 1.6 ? 'Fair' : 'Unfavourable';
+  return { score: +score.toFixed(2), level, reasons, prospect: pr };
+}
+
+const LEVEL_COLOR = { Favourable: '#1d8f4e', Fair: '#e0a100', Unfavourable: '#d32f2f', Unknown: '#6b7280' };
+
+function siteSummaryHtml(site) {
+  if (!site) return '<p class="hint">No site check saved. Tap <b>Re-check site</b>.</p>';
+  return `<div class="card" style="margin-top:10px"><div style="display:flex;align-items:center;gap:10px"><span class="pill" style="background:${LEVEL_COLOR[site.rating?.level] || '#6b7280'};color:#fff">${esc(site.rating?.level || '–')}</span>
+    <span class="small muted">checked ${new Date(site.checkedAt).toLocaleDateString('en-IN')}</span></div>
+    <ul style="margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.45">${(site.rating?.reasons || []).map(r => `<li>${esc(r[1])}</li>`).join('')}</ul></div>`;
+}
+
+async function runSiteCheck(lat, lon, { acc, pos, existing } = {}) {
+  settings = await getSettings();
+  selectedId = existing?.id || null; renderMarkers();
+  if (candMarker) map.removeLayer(candMarker);
+  candMarker = L.marker([lat, lon], { pane: 'wells', icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="well-pin sel"><div class="d cand" style="background:${STATUS.candidate.color}"></div></div>` }) }).addTo(map);
+  const circle = L.circle([lat, lon], { radius: settings.spacingM, color: '#8e24aa', weight: 1.5, dashArray: '5 5', fillOpacity: 0.05, interactive: false }).addTo(group);
+  flyTo([lat, lon], 17);
+  sheet.show(`<div class="loading"><span class="spinner"></span> Checking landform, slope, streams and tanks around this point…</div>`, 'peek');
+  const [ctx, loc] = await Promise.all([siteContext(lat, lon), Promise.resolve(localStats(lat, lon, existing?.id))]);
+  const r = rate(ctx, loc);
+  const site = {
+    checkedAt: Date.now(), rating: r, landform: r.prospect?.chain || null, prospect: r.prospect?.level || null,
+    soil: ctx.soil?.descriptio || null, elevation: ctx.elevation, slope: ctx.slope,
+    drainage: ctx.drainage ? { dist: Math.round(ctx.drainage.dist), name: ctx.drainage.name } : null,
+    water: ctx.water ? { dist: Math.round(ctx.water.dist), name: ctx.water.name } : null,
+    local: { n: loc.n, ok: loc.ok, low: loc.low, dry: loc.dry, nearest: loc.nearest ? { code: loc.nearest.w.code, dist: Math.round(loc.nearest.d) } : null },
+  };
+  const col = LEVEL_COLOR[r.level];
+  sheet.show(`<div class="sh-head"><h2>Site check<span class="sub">${fmtLatLon(lat, lon, 6)}${acc ? ` · ±${Math.round(acc)} m` : ''}</span></h2>
+      <button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
+    <div class="card" style="border-left:6px solid ${col}"><div class="small muted">Indicative rating</div><div class="big-num" style="color:${col}">${r.level}</div>
+      <ul style="margin:6px 0 0;padding-left:0;list-style:none;font-size:14.5px;line-height:1.5">${r.reasons.map(([s, t]) => `<li><b style="color:${s === '+' ? '#1d8f4e' : s === '–' ? '#d32f2f' : '#a15c00'};display:inline-block;width:16px">${s}</b>${esc(t)}</li>`).join('')}</ul></div>
+    <div class="row"><button class="btn water" data-a="save">${icon('save')} ${existing ? 'Update site' : 'Save as candidate'}</button><button class="btn" data-a="gwp">${icon('layers')} Groundwater map</button></div>
+    <dl class="kv card">
+      <dt>Landform</dt><dd>${esc(r.prospect?.chain || (ctx.errors.includes('geomorph') ? 'unavailable' : 'not mapped'))}</dd>
+      <dt>Prospect (landform)</dt><dd>${esc(r.prospect?.level || '–')}</dd>
+      <dt>Soil</dt><dd>${esc(ctx.soil?.descriptio || '–')}</dd>
+      <dt>Elevation</dt><dd>${ctx.elevation != null ? `${Math.round(ctx.elevation)} m` : '–'}</dd>
+      <dt>Slope</dt><dd>${ctx.slope != null ? `${ctx.slope.toFixed(1)}°` : '–'}</dd>
+      <dt>Nearest stream</dt><dd>${ctx.drainage ? `${fmtDist(ctx.drainage.dist)} · ${esc(ctx.drainage.name)}` : ctx.errors.includes('drainage') ? 'unavailable' : 'none within ~1.3 km'}</dd>
+      <dt>Nearest tank / lake</dt><dd>${ctx.water ? `${fmtDist(ctx.water.dist)} · ${esc(ctx.water.name)}` : ctx.errors.includes('water') ? 'unavailable' : 'none within ~2.5 km'}</dd>
+      <dt>Nearest recorded well</dt><dd>${loc.nearest ? `${fmtDist(loc.nearest.d)} · ${esc(loc.nearest.w.code)} (${(STATUS[loc.nearest.w.status] || {}).label})` : 'none recorded'}</dd>
+      <dt>Wells within 500 m</dt><dd>${loc.n ? `${loc.ok} working · ${loc.low} low · ${loc.dry} dry` : '–'}</dd>
+      ${loc.avgDepthOk ? `<dt>Avg depth of yielding wells</dt><dd>${showDepth(loc.avgDepthOk)}</dd>` : ''}
+      ${loc.avgSwl ? `<dt>Avg water level nearby</dt><dd>${showDepth(loc.avgSwl)}</dd>` : ''}
+    </dl>
+    <p class="note warn">This is a screening guide from remote-sensing maps (1:50,000 scale) and your own records – not a guarantee of water. Before drilling, get a geophysical (resistivity) survey done at the exact point and compare a few candidate sites.</p>`, 'half');
+  const b = sheet.body;
+  const cleanup = () => { group.removeLayer(circle); if (candMarker) { map.removeLayer(candMarker); candMarker = null; } };
+  b.querySelector('[data-a="close"]').onclick = () => { cleanup(); existing ? showWell(existing.id) : boreHome(); };
+  b.querySelector('[data-a="gwp"]').onclick = () => enableOverlay('gwp', true);
+  b.querySelector('[data-a="save"]').onclick = async () => {
+    cleanup();
+    if (existing) {
+      await db.put('wells', { ...existing, site, updatedAt: Date.now() });
+      await reload(); showWell(existing.id);
+    } else {
+      openForm({ status: 'candidate', owner: 'mine', lat, lon, acc: pos?.acc ?? acc ?? null, method: pos?.method, n: pos?.n, rms: pos?.rms, alt: pos?.alt, samples: pos?.samples, site });
+    }
+  };
+}
