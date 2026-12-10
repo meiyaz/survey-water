@@ -1,0 +1,23 @@
+{
+  "name": "LandWell – Survey & Borewell Map",
+  "short_name": "LandWell",
+  "description": "Tamil Nadu survey number & FMB-style sketch finder, and precise GPS borewell mapping.",
+  "id": "./",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f5132",
+  "theme_color": "#0f5132",
+  "categories": ["utilities", "navigation", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Land records", "short_name": "Land", "url": "./?mode=land", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Borewells", "short_name": "Borewell", "url": "./?mode=bore", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
