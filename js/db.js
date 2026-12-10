@@ -50,7 +50,7 @@ export const db = {
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 /* ---------- Settings ---------- */
-const DEFAULTS = { depthUnit: 'ft', gpsSeconds: 45, spacingM: 50, basemap: 'sat', overlays: {} };
+const DEFAULTS = { depthUnit: 'ft', gpsSeconds: 45, spacingM: 50, basemap: 'sat', overlays: {}, profileM: 0 };
 let settingsCache = null;
 export async function getSettings() {
   if (!settingsCache) settingsCache = { ...DEFAULTS, ...((await db.get('kv', 'settings')) || {}) };

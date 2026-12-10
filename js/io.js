@@ -4,8 +4,10 @@ import { panel, toast, icon, shareOrDownload, confirmBox, $ } from './ui.js';
 import { STATUS, reload } from './bore.js';
 
 const stamp = () => new Date().toISOString().slice(0, 10);
+// Water strikes as text, e.g. "180 ft (0.5 in); 420 ft (1 in)"
+const strikesStr = w => (w.strikes || []).map(x => `${Math.round(x.ft)} ft${x.q != null ? ` (${x.q} in)` : ''}`).join('; ');
 const xml = s => String(s ?? '').replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
-const FIELDS = ['code', 'name', 'status', 'owner', 'lat', 'lon', 'acc', 'method', 'drilledOn', 'depthFt', 'casingFt', 'firstWaterFt', 'diaIn', 'swlFt', 'yield', 'yieldUnit', 'tds', 'taste', 'motorHp', 'pumpFt', 'costRs', 'contractor', 'notes'];
+const FIELDS = ['code', 'name', 'status', 'owner', 'lat', 'lon', 'acc', 'method', 'drilledOn', 'depthFt', 'casingFt', 'firstWaterFt', 'strikes', 'diaIn', 'swlFt', 'yield', 'yieldUnit', 'tds', 'taste', 'motorHp', 'pumpFt', 'costRs', 'contractor', 'notes'];
 
 function geojson(wells) {
   return JSON.stringify({
@@ -23,14 +25,14 @@ function kml(wells) {
     return `<Style id="${k}"><IconStyle><color>ff${c.slice(4, 6)}${c.slice(2, 4)}${c.slice(0, 2)}</color><scale>1.1</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>`;
   }).join('');
   const pm = wells.map(w => `<Placemark><name>${xml(w.code)}${w.name ? ` ${xml(w.name)}` : ''}</name><styleUrl>#${w.status}</styleUrl>
-<description>${xml([STATUS[w.status]?.label, w.depthFt ? `Depth ${Math.round(w.depthFt)} ft` : '', w.yield ? `Yield ${w.yield} ${w.yieldUnit}` : '', w.acc ? `GPS ±${w.acc} m` : '', w.notes].filter(Boolean).join(' | '))}</description>
+<description>${xml([STATUS[w.status]?.label, w.depthFt ? `Depth ${Math.round(w.depthFt)} ft` : '', w.strikes?.length ? `Water struck at ${strikesStr(w)}` : '', w.yield ? `Yield ${w.yield} ${w.yieldUnit}` : '', w.acc ? `GPS ±${w.acc} m` : '', w.notes].filter(Boolean).join(' | '))}</description>
 <Point><coordinates>${w.lon.toFixed(7)},${w.lat.toFixed(7)},0</coordinates></Point></Placemark>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Borewells ${stamp()}</name>${styles}\n${pm}</Document></kml>`;
 }
 
 function csv(wells) {
   const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  return [FIELDS.join(','), ...wells.map(w => FIELDS.map(k => q(k === 'lat' || k === 'lon' ? w[k]?.toFixed(7) : w[k])).join(','))].join('\n');
+  return [FIELDS.join(','), ...wells.map(w => FIELDS.map(k => q(k === 'lat' || k === 'lon' ? w[k]?.toFixed(7) : k === 'strikes' ? strikesStr(w) : w[k])).join(','))].join('\n');
 }
 
 const blobToDataURL = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });

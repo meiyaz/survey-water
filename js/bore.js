@@ -73,6 +73,13 @@ const showDepth = ft => ft == null || ft === '' ? '–' : settings.depthUnit ===
 const toInput = ft => ft == null || ft === '' ? '' : settings.depthUnit === 'm' ? +(ft * FT).toFixed(1) : +(+ft).toFixed(1);
 const fromInput = v => v === '' || v == null || isNaN(+v) ? null : settings.depthUnit === 'm' ? +v / FT : +v;
 const showYield = w => w.yield ? `${w.yield} ${YIELD_UNITS[w.yieldUnit] || ''}` : '–';
+// How much water came in at a strike, the way drillers say it: inches of flow from the bore
+const STRIKE_Q = [['', 'How much?'], ['0', 'Wet / trace'], ['0.5', '½ inch'], ['1', '1 inch'], ['1.5', '1½ inch'], ['2', '2 inch'], ['3', '3 inch or more']];
+const Q_SHORT = { 0: 'trace', 0.5: '½ in', 1: '1 in', 1.5: '1½ in', 2: '2 in', 3: '3+ in' };
+const strikeRow = s => `<div class="strike"><input type="number" inputmode="decimal" placeholder="Depth" aria-label="Depth where water was struck (${dU()})" value="${s ? toInput(s.ft) : ''}">
+  <select aria-label="How much water">${STRIKE_Q.map(([v, l]) => `<option value="${v}" ${s && s.q != null && String(s.q) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+  <button type="button" class="btn small ghost" data-a="rmstrike" aria-label="Remove this depth">${icon('close')}</button></div>`;
+const strikesText = w => strikesOf(w).map(s => `${showDepth(s.ft)}${s.q != null ? ` (${Q_SHORT[s.q] ?? `${s.q} in`})` : ''}`).join(', ') || '–';
 
 /* ---------- Home / list ---------- */
 export async function boreHome(state = 'peek') {
@@ -196,15 +203,21 @@ async function getPosition(title) {
 }
 
 /* ---------- Water depth (government observation wells) ---------- */
-/** Your nearest drilled borewells (up to 2 within 2 km, `firstId` first), in metres, for the depth profile. */
-function nearbyBores(lat, lon, firstId) {
+/** Depths where water was struck (feet), shallowest first. Older records only have "water first found". */
+const strikesOf = w => (w.strikes?.length ? w.strikes : w.firstWaterFt ? [{ ft: w.firstWaterFt, q: null }] : []);
+
+/** Your drilled borewells within 5 km (`firstId` first, then nearest), in metres, for the depth profile. */
+function nearbyRecords(lat, lon, firstId) {
   return wells.filter(w => w.depthFt && !['candidate', 'recharge'].includes(w.status))
     .map(w => ({ w, d: haversine([lat, lon], [w.lat, w.lon]) }))
-    .filter(x => x.d <= 2000 || x.w.id === firstId)
+    .filter(x => x.d <= 5000 || x.w.id === firstId)
     .sort((a, b) => (a.w.id === firstId ? -1 : b.w.id === firstId ? 1 : a.d - b.d))
-    .slice(0, 2)
-    .map(({ w }) => ({ code: w.code, depth: w.depthFt * FT, first: w.firstWaterFt ? w.firstWaterFt * FT : null, swl: w.swlFt ? w.swlFt * FT : null }));
+    .map(({ w, d }) => ({
+      id: w.id, code: w.code, name: w.name, dist: d, depth: w.depthFt * FT, swl: w.swlFt ? w.swlFt * FT : null,
+      strikes: strikesOf(w).map(x => ({ d: x.ft * FT, q: x.q ?? null })), dry: w.status === 'dry', color: (STATUS[w.status] || STATUS.working).color,
+    }));
 }
+const profileOpts = (lat, lon, firstId, title) => ({ title, bores: nearbyRecords(lat, lon, firstId), onRecord: id => showWell(id, { fly: true }), onAdd: addWell });
 
 /** No precise capture needed for a water-depth lookup: a single GPS fix or a point on the map. */
 function depthHere() {
@@ -223,7 +236,7 @@ function depthHere() {
       pos = await pickPosition('Pick the spot');
       boreHome();
     }
-    if (pos) openProfile(pos.lat, pos.lon, { bores: nearbyBores(pos.lat, pos.lon) });
+    if (pos) openProfile(pos.lat, pos.lon, profileOpts(pos.lat, pos.lon));
   });
 }
 
@@ -256,9 +269,11 @@ function openForm(w) {
       <div id="drillFields">
         <div class="section-title">Drilling</div>
         <div class="grid2">${field('Drilled on', `<input id="fDate" type="date" value="${esc(w.drilledOn || '')}">`)}${field(`Total depth (${dU()})`, `<input id="fDepth" type="number" inputmode="decimal" value="${toInput(w.depthFt)}">`)}</div>
-        <div class="grid2">${field(`Casing depth (${dU()})`, `<input id="fCasing" type="number" inputmode="decimal" value="${toInput(w.casingFt)}">`)}${field(`Water first found at (${dU()})`, `<input id="fFirst" type="number" inputmode="decimal" value="${toInput(w.firstWaterFt)}">`)}</div>
-        <div class="grid2">${field('Diameter (inch)', `<select id="fDia">${['', '4.5', '5', '6', '6.5', '7', '8', '10', '12'].map(v => `<option ${String(w.diaIn || '') === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}${field('Drilling cost (₹)', `<input id="fCost" type="number" inputmode="numeric" value="${esc(w.costRs ?? '')}">`)}</div>
-        ${field('Driller / rig', `<input id="fRig" value="${esc(w.contractor || '')}">`)}
+        <div class="grid2">${field(`Casing depth (${dU()})`, `<input id="fCasing" type="number" inputmode="decimal" value="${toInput(w.casingFt)}">`)}${field('Diameter (inch)', `<select id="fDia">${['', '4.5', '5', '6', '6.5', '7', '8', '10', '12'].map(v => `<option ${String(w.diaIn || '') === v ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}</div>
+        <div class="field"><span>Water struck at (${dU()}) – every depth the driller noted</span>
+          <div id="fStrikes">${(strikesOf(w).length ? strikesOf(w) : [null]).map(strikeRow).join('')}</div>
+          <button type="button" class="btn small" data-a="addstrike">${icon('plus')} Add another depth</button></div>
+        <div class="grid2">${field('Drilling cost (₹)', `<input id="fCost" type="number" inputmode="numeric" value="${esc(w.costRs ?? '')}">`)}${field('Driller / rig', `<input id="fRig" value="${esc(w.contractor || '')}">`)}</div>
         <div class="section-title">Water</div>
         <div class="grid2">${field(`Water level from ground (${dU()})`, `<input id="fSwl" type="number" inputmode="decimal" value="${toInput(w.swlFt)}">`)}
           <label class="field"><span>Yield</span><div class="inline"><input id="fYield" type="number" inputmode="decimal" value="${esc(w.yield ?? '')}"><select id="fYU" class="unit">${Object.entries(YIELD_UNITS).map(([k, l]) => `<option value="${k}" ${(w.yieldUnit || 'inch') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></label></div>
@@ -287,14 +302,24 @@ function openForm(w) {
     el.hidden = true; map.setView([pos.lat, pos.lon], Math.max(map.getZoom(), 19));
     const p = await pickPosition('Put the crosshair exactly on the spot'); el.hidden = false; if (p) updPos(p);
   };
+  $('[data-a="addstrike"]', el).onclick = () => { $('#fStrikes', el).insertAdjacentHTML('beforeend', strikeRow(null)); $('#fStrikes .strike:last-child input', el).focus(); };
+  $('#fStrikes', el).onclick = ev => {
+    const row = ev.target.closest('[data-a="rmstrike"]')?.closest('.strike');
+    if (!row) return;
+    if ($$('#fStrikes .strike', el).length > 1) row.remove();
+    else { row.querySelector('input').value = ''; row.querySelector('select').value = ''; }
+  };
   $('[data-a="cancel"]', el).onclick = () => pn.close();
   $('[data-a="save"]', el).onclick = async () => {
     const num = id => { const v = $(id, el).value; return v === '' ? null : +v; };
+    const strikes = $$('#fStrikes .strike', el)
+      .map(r => ({ ft: fromInput(r.querySelector('input').value), q: r.querySelector('select').value === '' ? null : +r.querySelector('select').value }))
+      .filter(x => x.ft > 0).sort((a, b) => a.ft - b.ft);
     const rec = {
       ...w, ...pos,
       id: w.id || uid(), code: $('#fCode', el).value.trim() || nextCode(), name: $('#fName', el).value.trim(), status: st, owner,
       drilledOn: $('#fDate', el).value || null, depthFt: fromInput($('#fDepth', el).value), casingFt: fromInput($('#fCasing', el).value),
-      firstWaterFt: fromInput($('#fFirst', el).value), diaIn: $('#fDia', el).value || null, costRs: num('#fCost'), contractor: $('#fRig', el).value.trim(),
+      strikes, firstWaterFt: strikes[0]?.ft ?? null, diaIn: $('#fDia', el).value || null, costRs: num('#fCost'), contractor: $('#fRig', el).value.trim(),
       swlFt: fromInput($('#fSwl', el).value), yield: num('#fYield'), yieldUnit: $('#fYU', el).value, tds: num('#fTds'), taste: $('#fTaste', el).value || null,
       motorHp: num('#fHp'), pumpFt: fromInput($('#fPump', el).value), notes: $('#fNotes', el).value.trim(),
       createdAt: w.createdAt || Date.now(), updatedAt: Date.now(),
@@ -353,7 +378,7 @@ export async function showWell(id, { fly = false } = {}) {
       ${w.alt != null ? `<dt>GPS altitude</dt><dd>${w.alt} m</dd>` : ''}
       ${cand ? '' : `<dt>Drilled on</dt><dd>${esc(w.drilledOn || '–')}</dd>
       <dt>Casing</dt><dd>${showDepth(w.casingFt)}</dd>
-      <dt>Water first found</dt><dd>${showDepth(w.firstWaterFt)}</dd>
+      <dt>Water struck at</dt><dd>${strikesText(w)}</dd>
       <dt>Diameter</dt><dd>${w.diaIn ? `${esc(w.diaIn)}″` : '–'}</dd>
       <dt>Motor</dt><dd>${w.motorHp ? `${w.motorHp} HP` : '–'}${w.pumpFt ? ` at ${showDepth(w.pumpFt)}` : ''}</dd>
       <dt>Water quality</dt><dd>${[w.tds ? `TDS ${w.tds} ppm` : '', w.taste || ''].filter(Boolean).join(' · ') || '–'}</dd>
@@ -378,7 +403,7 @@ export async function showWell(id, { fly = false } = {}) {
   b.querySelector('[data-a="copy"]').onclick = e => { e.preventDefault(); copyText(fmtLatLon(w.lat, w.lon, 7)); };
   b.querySelector('[data-a="reading"]')?.addEventListener('click', () => addReading(w));
   b.querySelector('[data-a="recheck"]')?.addEventListener('click', () => runSiteCheck(w.lat, w.lon, { acc: w.acc, existing: w }));
-  b.querySelector('[data-a="depth"]').onclick = () => openProfile(w.lat, w.lon, { title: `Water depth at ${w.code}`, bores: nearbyBores(w.lat, w.lon, w.id) });
+  b.querySelector('[data-a="depth"]').onclick = () => openProfile(w.lat, w.lon, profileOpts(w.lat, w.lon, w.id, `Water depth at ${w.code}`));
   b.querySelectorAll('[data-rdel]').forEach(x => x.onclick = async e => {
     e.stopPropagation();
     if (await confirmBox('Delete this reading?', { ok: 'Delete', danger: true })) { await db.del('readings', x.dataset.rdel); showWell(id); }
@@ -529,7 +554,7 @@ function localStats(lat, lon, excludeId) {
   };
 }
 
-function rate(ctx, loc, gw) {
+function rate(ctx, loc, gw, recs = []) {
   const pr = prospectFromLandform(ctx.geomorph);
   let score = pr?.score ?? 1.5;
   const reasons = [];
@@ -543,9 +568,11 @@ function rate(ctx, loc, gw) {
   if (ctx.water && ctx.water.dist < 500) { score += 0.3; reasons.push(['+', `${ctx.water.name} ${fmtDist(ctx.water.dist)} away – recharge source`]); }
   if (gw) {
     const rough = gw.conf === 'Low' ? ' (wells far away – rough guide)' : '';
-    if (gw.low <= 8) { score += 0.2; reasons.push(['+', `Govt wells nearby: water stays within ${gwDepth(gw.low)} even in summer${rough}`]); }
-    else if (gw.low >= 25) { score -= 0.3; reasons.push(['–', `Govt wells nearby: water drops to ${gwDepth(gw.low)} in summer${rough}`]); }
-    else reasons.push(['•', `Govt wells nearby: water at ${gwDepth(gw.high)} after rains, ${gwDepth(gw.low)} in summer${rough}`]);
+    const kind = gw.layered ? 'Open wells' : 'Govt wells';
+    if (gw.low <= 8) { score += 0.2; reasons.push(['+', `${kind} nearby: water stays within ${gwDepth(gw.low)} even in summer${rough}`]); }
+    else if (gw.low >= 25) { score -= 0.3; reasons.push(['–', `${kind} nearby: water drops to ${gwDepth(gw.low)} in summer${rough}`]); }
+    else reasons.push(['•', `${kind} nearby: water at ${gwDepth(gw.high)} after rains, ${gwDepth(gw.low)} in summer${rough}`]);
+    if (gw.deep) reasons.push(['•', `Govt borewells nearby (to ${gwDepth(gw.deep.reach)}): water stands at ${gwDepth(gw.deep.high)} after rains, ${gwDepth(gw.deep.low)} in summer`]);
     if (gw.trend != null && gw.trend > 0.3) { score -= 0.2; reasons.push(['–', `Water table ${trendText(gw.trend)}`]); }
     else if (gw.trend != null && gw.trend < -0.3) { score += 0.1; reasons.push(['+', `Water table ${trendText(gw.trend)}`]); }
   }
@@ -554,6 +581,11 @@ function rate(ctx, loc, gw) {
     reasons.push([loc.rate >= 0.6 ? '+' : loc.rate >= 0.4 ? '•' : '–', `${loc.ok} of ${loc.judged} recorded wells within 500 m are working${loc.low ? ` (+${loc.low} low yield)` : ''}`]);
   } else if (loc.judged) {
     reasons.push(['•', `Only ${loc.judged} recorded well(s) within 500 m – add neighbours' wells for a better local picture`]);
+  }
+  const st = recs.filter(r => r.dist <= 3000).flatMap(r => r.strikes.map(x => x.d));
+  if (st.length) {
+    const lo = Math.min(...st), hi = Math.max(...st);
+    reasons.push(['•', `Recorded bores within 3 km struck water at ${gwDepth(lo) === gwDepth(hi) ? gwDepth(lo) : `${gwDepth(lo)} – ${gwDepth(hi)}`}`]);
   }
   if (loc.nearest && loc.nearest.d < settings.spacingM) reasons.push(['–', `Only ${fmtDist(loc.nearest.d)} from ${loc.nearest.w.code} – may interfere (your limit: ${settings.spacingM} m)`]);
   score = Math.max(0, Math.min(3.5, score));
@@ -579,8 +611,8 @@ async function runSiteCheck(lat, lon, { acc, pos, existing } = {}) {
   flyTo([lat, lon], 17);
   sheet.show(`<div class="loading"><span class="spinner"></span> Checking landform, slope, streams, tanks and nearby water levels…</div>`, 'peek');
   const [ctx, loc, gw] = await Promise.all([siteContext(lat, lon), Promise.resolve(localStats(lat, lon, existing?.id)), estimateAt(lat, lon).catch(() => null)]);
-  const r = rate(ctx, loc, gw);
-  const bores = nearbyBores(lat, lon);
+  const bores = nearbyRecords(lat, lon);
+  const r = rate(ctx, loc, gw, bores);
   const site = {
     gw: estimateSnapshot(gw),
     checkedAt: Date.now(), rating: r, landform: r.prospect?.chain || null, prospect: r.prospect?.level || null,
@@ -617,7 +649,7 @@ async function runSiteCheck(lat, lon, { acc, pos, existing } = {}) {
   const cleanup = () => { group.removeLayer(circle); if (candMarker) { map.removeLayer(candMarker); candMarker = null; } };
   b.querySelector('[data-a="close"]').onclick = () => { cleanup(); existing ? showWell(existing.id) : boreHome(); };
   b.querySelector('[data-a="gwp"]').onclick = () => enableOverlay('gwp', true);
-  b.querySelector('[data-a="depth"]')?.addEventListener('click', () => openProfile(lat, lon, { title: 'Water depth at this site', bores }));
+  b.querySelector('[data-a="depth"]')?.addEventListener('click', () => openProfile(lat, lon, { ...profileOpts(lat, lon, null, 'Water depth at this site'), bores }));
   b.querySelector('[data-a="save"]').onclick = async () => {
     cleanup();
     if (existing) {

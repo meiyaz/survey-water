@@ -301,6 +301,11 @@ table.area tfoot td { font-weight: 700; border-bottom: 0; }
 .gw-zones { display: grid; gap: 8px; margin: 6px 0 10px; font-size: 13.5px; line-height: 1.4; }
 .gw-zone { display: flex; gap: 10px; align-items: flex-start; }
 .gw-zone .sw { width: 22px; height: 16px; border-radius: 3px; flex: none; margin-top: 2px; }
+.gw-depthsel { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.gw-depthsel .seg { flex: 1; padding: 3px; gap: 2px; }
+.gw-depthsel .seg button { min-height: 34px; font-size: 13.5px; padding: 0 2px; }
+.strike { display: grid; grid-template-columns: 1fr 1.25fr auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+.strike .btn { min-height: 46px; padding: 0 10px; }
 .gw-chart { width: 100%; height: auto; display: block; margin-top: 4px; }
 .gw-chart-key { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0 6px; }
 .gw-chart-key i { display: inline-block; width: 16px; border-top: 2px dashed; vertical-align: middle; margin-right: 5px; }
