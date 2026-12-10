@@ -372,3 +372,8 @@ table.area tfoot td { font-weight: 700; border-bottom: 0; }
 .pc-bar i.on { background: #16a34a; }
 .pc-bar b { text-align: right; }
 label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: -2px 0 10px; }
+
+/* Govt-scheme wells (Bhuvan draws green pins; recolour each kind) */
+.nrega-ow { filter: hue-rotate(125deg) saturate(1.6); }
+.nrega-bw { filter: hue-rotate(-75deg) saturate(2.2) brightness(1.05); }
+.nrega-or { filter: hue-rotate(190deg) saturate(1.8); }

@@ -26,6 +26,30 @@ const BASEMAPS = {
 // allows ~6 connections per host, so fewer tile requests keeps survey lookups from queueing behind them.
 const wms = (url, layers, opts = {}) => L.tileLayer.wms(url, { layers, format: 'image/png', transparent: true, version: '1.1.1', maxZoom: 21, tileSize: 512, keepBuffer: 1, ...opts });
 
+// Wells and well-recharge works built under the rural job scheme (MGNREGA), geotagged with photos by field
+// staff and published on ISRO Bhuvan. One map layer per kind, told apart by colour (the server draws every
+// point as the same pin, so each kind gets a colour filter). Bhuvan does not let other web apps read the
+// point details, so only the pins are shown.
+const NREGA_WMS = 'https://bhuvan-vec3.nrsc.gov.in/bhuvan/wms';
+export const NREGA_KINDS = [
+  { cls: 'nrega-ow', label: 'Open well built or repaired under the scheme', color: '#2563eb',
+    subs: ['0949', '09092', '0901', '10025', '10024', '1005', '1403', '15069', '15068', '10006', '15020', '15156'] },
+  { cls: 'nrega-bw', label: 'Recharge pit or filter beside a borewell – an existing borewell is here', color: '#ea580c',
+    subs: ['09086', '02094', '15091', '0235', '0237', '02161'] },
+  { cls: 'nrega-or', label: 'Recharge filter beside an open well – an existing open well is here', color: '#d946ef',
+    subs: ['09085', '02095', '02096', '15092', '15093', '0936', '0224', '0238'] },
+];
+function nregaLayer() {
+  const grp = L.layerGroup(NREGA_KINDS.map(k => wms(NREGA_WMS, 'nrega:nrega_phase2_poly', {
+    minZoom: 12, tileSize: 1024, className: k.cls, CQL_FILTER: `subcategory_id in (${k.subs.map(x => `'${x}'`).join(',')})`,
+    attribution: 'MGNREGA assets © MoRD / NRSC Bhuvan',
+  })));
+  grp.setOpacity = v => grp.eachLayer(l => l.setOpacity(v));
+  return grp;
+}
+const nregaLegend = () => `<div class="gw-zones">${NREGA_KINDS.map(k => `<div class="gw-zone"><span class="sw" style="background:${k.color};border-radius:50% 50% 50% 0;transform:rotate(-45deg);width:14px;height:14px;flex:0 0 14px"></span><div>${k.label}</div></div>`).join('')}</div>
+  <p class="note">Only works done under the rural job scheme (MGNREGA) are mapped – most private borewells and wells are not. Zoom in (street level) to see the pins. To record one you find, tap <b>Add borewell</b> and pick the spot on the map.</p>`;
+
 export const OVERLAYS = {
   gwlevels: { name: 'Govt water-level wells', desc: 'Depth to water in observation wells, TN SW&GW Dept', modes: ['bore'], def: { bore: true }, opacity: 1,
     legendHtml: gwLegendHtml, make: () => gwLayer() },
@@ -40,6 +64,8 @@ export const OVERLAYS = {
     make: () => wms(TNGIS_WMS, LYR.geomorph, { crossOrigin: true, attribution: 'TNGIS' }) },
   drainage: { name: 'Streams / drainage', desc: 'TNGIS drainage lines', modes: ['bore'], def: {}, opacity: 0.9,
     make: () => wms(TNGIS_WMS, LYR.drainage, { minZoom: 11, crossOrigin: true, attribution: 'TNGIS' }) },
+  nrega: { name: 'Govt-scheme wells (MGNREGA)', desc: 'Open wells and borewell / well recharge works, Bhuvan · zoom in', modes: ['bore'], def: { bore: false }, opacity: 1,
+    legendHtml: nregaLegend, make: () => nregaLayer() },
   water: { name: 'Tanks & water bodies', desc: 'TNGIS / WRD', modes: ['bore', 'land'], def: {}, opacity: 0.8,
     make: () => wms(TNGIS_WMS, LYR.waterbody, { minZoom: 10, crossOrigin: true, attribution: 'TNGIS' }) },
 };
