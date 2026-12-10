@@ -46,7 +46,7 @@ Allow **Location** when asked. For best GPS, stand in the open, keep the screen 
 
 ## Updating
 
-Bump `VERSION` in `sw.js` (and `js/app.js`) when you change files. Installed copies show an "Update available" toast and reload on tap.
+Bump `VERSION` in `sw.js` (and `js/app.js`) when you change files. Installed copies download the new files in the background, show "Update ready – reopen the app to use it", and switch over the next time the app is opened.
 
 ## Files
 
@@ -66,7 +66,7 @@ Bump `VERSION` in `sw.js` (and `js/app.js`) when you change files. Installed cop
 ## Limits
 
 - **Not a legal record.** Survey boundaries and the FMB sketch are drawn from TNGIS GIS data, not the certified FMB. Use https://eservices.tn.gov.in for official Patta / Chitta / FMB.
-- **Coverage** depends on TNGIS: a few villages have no digitised parcels, and the server is sometimes slow (the app retries and shows *Try again*).
+- **Coverage** depends on TNGIS: a few villages have no digitised parcels. Its server sometimes leaves a request hanging, so the app sends a backup request after 6 s (8 s for survey lists) and shows *Try again* only if nothing answers within 25–30 s.
 - **Groundwater prospects** from Bhuvan are shown as a coloured map with its legend. Depth and yield values are not readable outside Bhuvan's authorised access. A site rating is a screening aid, not a hydrogeological survey.
 - **GPS accuracy** depends on the phone and the sky view: 3–6 m is typical for averaged fixes on a good phone.
 - **Offline:** the app and any map tiles you have already viewed work without signal; new survey lookups need a connection.

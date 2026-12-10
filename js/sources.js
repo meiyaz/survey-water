@@ -21,20 +21,68 @@ export const LYR = {
 };
 export const GWP_LEGEND = `${BHUVAN_WMS}?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&LAYER=gw:TN_LGEOM`;
 
-async function getJSON(url, ms = 30000) {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), ms);
-  try {
-    const r = await fetch(url, { signal: ctl.signal });
-    if (!r.ok) throw new Error(`Server returned ${r.status}`);
-    const txt = await r.text();
-    if (txt.trimStart().startsWith('<')) throw new Error('Map server error');
-    return JSON.parse(txt);
-  } catch (e) {
-    if (e.name === 'AbortError') throw new Error('Map server is slow to respond. Try again.');
-    if (e instanceof TypeError) throw new Error(navigator.onLine ? 'Could not reach the map server.' : 'You are offline.');
+/** Default timing for one lookup: backup request after `gap` ms, up to `tries` requests, give up after `total` ms. */
+export const NET = { tries: 3, gap: 6000, total: 25000 };
+
+async function fetchJSON(url, signal) {
+  const r = await fetch(url, { signal });
+  if (!r.ok) {
+    const e = new Error(`Map server returned ${r.status}`);
+    e.retry = r.status >= 500 || r.status === 429;
     throw e;
-  } finally { clearTimeout(t); }
+  }
+  const txt = await r.text();
+  // GeoServer reports overload and internal errors as XML; worth another try.
+  if (txt.trimStart().startsWith('<')) throw Object.assign(new Error('Map server error. Try again.'), { retry: true });
+  return JSON.parse(txt);
+}
+
+/**
+ * GET JSON from a flaky server. TNGIS sometimes leaves a request hanging for 20–40 s while an identical one
+ * answers in under a second, so when an answer is slow we send a backup copy and take whichever arrives first.
+ * At most two requests are in flight (the server is HTTP/1.1, and its map tiles need connections too).
+ * Retry copies carry `_r=n` so the browser cannot merge them with the stuck request; the service worker
+ * drops `_r` when it caches answers for offline use.
+ */
+function getJSON(url, opts = {}) {
+  const { tries, gap, total } = { ...NET, ...opts };
+  return new Promise((resolve, reject) => {
+    const ctls = [];
+    let done = false, started = 0, failed = 0, lastErr = null, next;
+    const finish = (ok, v) => {
+      if (done) return;
+      done = true; clearTimeout(next); clearTimeout(deadline);
+      ctls.forEach(c => c.abort());
+      ok ? resolve(v) : reject(v);
+    };
+    const giveUp = () => {
+      if (!lastErr || lastErr.name === 'AbortError') return finish(false, new Error('Map server is slow to respond. Try again.'));
+      if (lastErr instanceof TypeError) return finish(false, new Error('Could not reach the map server.'));
+      finish(false, lastErr);
+    };
+    const deadline = setTimeout(giveUp, total);
+    const launch = () => {
+      if (done || started >= tries) return;
+      const n = started++;
+      if (n) window.dispatchEvent(new CustomEvent('lw:net-retry', { detail: { attempt: n + 1, url } }));
+      if (n >= 2) ctls[n - 2].abort(); // keep at most two in flight
+      const ctl = new AbortController();
+      ctls.push(ctl);
+      fetchJSON(n ? `${url}&_r=${n}` : url, ctl.signal).then(v => finish(true, v), e => {
+        if (done) return;
+        failed++;
+        const allFailed = started >= tries && failed >= started;
+        if (e.name === 'AbortError') { if (allFailed) giveUp(); return; } // superseded by a newer copy
+        lastErr = e;
+        if (e instanceof TypeError && !navigator.onLine) return finish(false, new Error('You are offline.'));
+        if (e.retry === false) return finish(false, e); // e.g. 400 bad request: another copy won't help
+        if (started < tries) { clearTimeout(next); next = setTimeout(launch, 700); }
+        else if (allFailed) giveUp();
+      });
+      if (started < tries) { clearTimeout(next); next = setTimeout(launch, gap); }
+    };
+    launch();
+  });
 }
 
 const DEPTH = { Point: 0, MultiPoint: 1, LineString: 1, MultiLineString: 2, Polygon: 2, MultiPolygon: 3 };
@@ -59,7 +107,7 @@ export async function featureInfo(layer, lat, lon, { half = 30, count = 1 } = {}
 }
 
 /** WFS GetFeature. bbox = [minLon, minLat, maxLon, maxLat]. */
-export async function wfs(typeName, { cql, bbox, props, max = 500, geomName = 'the_geom', srs = 'EPSG:3857', ms } = {}) {
+export async function wfs(typeName, { cql, bbox, props, max = 500, geomName = 'the_geom', srs = 'EPSG:3857', net } = {}) {
   const p = new URLSearchParams({ service: 'WFS', version: '1.0.0', request: 'GetFeature', typeName, outputFormat: 'application/json', srsName: srs, maxFeatures: String(max) });
   if (props) p.set('propertyName', props.join(','));
   if (cql) {
@@ -67,7 +115,7 @@ export async function wfs(typeName, { cql, bbox, props, max = 500, geomName = 't
   } else if (bbox) {
     p.set('BBOX', `${bbox.join(',')},EPSG:4326`);
   }
-  const j = await getJSON(`${TNGIS_WFS}?${p}`, ms);
+  const j = await getJSON(`${TNGIS_WFS}?${p}`, { gap: 8000, total: 30000, ...net });
   return (j.features || []).map(f => ({ ...f, geometry: srs === 'EPSG:3857' ? fromMerc(f.geometry) : f.geometry }));
 }
 
@@ -101,7 +149,8 @@ export async function surveyParcels(codes, surveyNo, bbox) {
 export async function villagesOfDistrict(districtCode) {
   const pad = String(districtCode).padStart(2, '0');
   const feats = await wfs(LYR.village, {
-    cql: `ed_distr_1='${pad}'`, props: ['village_name', 'taluk_name', 'correcte_1', 'ed_tlkcode'], srs: 'EPSG:4326', max: 3000, ms: 30000,
+    cql: `ed_distr_1='${pad}'`, props: ['village_name', 'taluk_name', 'correcte_1', 'ed_tlkcode'], srs: 'EPSG:4326', max: 3000,
+    net: { gap: 12000, total: 45000 }, // a big list: give a slow mobile connection time before sending a copy
   });
   return feats.map(f => ({
     name: clean(f.properties.village_name), taluk: clean(f.properties.taluk_name),

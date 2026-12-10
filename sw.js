@@ -1,5 +1,5 @@
 // LandWell service worker: offline app shell, cached map tiles, last-known land lookups.
-const VERSION = 'v1.0.0';
+const VERSION = 'v1.0.1';
 const SHELL = `lw-shell-${VERSION}`;
 const TILES = 'lw-tiles-v1';
 const API = 'lw-api-v1';
@@ -15,7 +15,8 @@ const SHELL_FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES.map(u => new Request(u, { mode: u.startsWith('http') ? 'cors' : 'same-origin' })))));
+  // cache: 'reload' skips the browser's HTTP cache (GitHub Pages allows 10 min), so an update never installs stale files.
+  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES.map(u => new Request(u, { mode: u.startsWith('http') ? 'cors' : 'same-origin', cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -74,16 +75,18 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Land-record lookups: network first, cached answer when offline
+  // Land-record lookups: network first, cached answer when offline.
+  // Retry copies carry _r=n (see getJSON in js/sources.js); cache them under the plain address.
   if (isApi(url)) {
     e.respondWith((async () => {
       const c = await caches.open(API);
+      const key = url.searchParams.has('_r') ? req.url.replace(/&_r=\d+$/, '') : req.url;
       try {
         const r = await fetch(req);
-        if (r.ok) c.put(req, r.clone());
+        if (r.ok) c.put(key, r.clone());
         return r;
       } catch {
-        const hit = await c.match(req);
+        const hit = await c.match(key);
         if (hit) return hit;
         throw new Error('offline');
       }

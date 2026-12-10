@@ -7,7 +7,7 @@ import { openExport } from './io.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 let mode = 'land';
 
 async function setMode(m, { initial = false } = {}) {
@@ -174,6 +174,12 @@ async function boot() {
 
   window.addEventListener('offline', () => toast('Offline – saved records and cached map still work', 3500));
   window.addEventListener('online', () => toast('Back online'));
+  let retryToastAt = 0; // one note per slow spell, not one per request
+  window.addEventListener('lw:net-retry', () => {
+    if (Date.now() - retryToastAt < 10000) return;
+    retryToastAt = Date.now();
+    toast('Government map server is slow – trying again…', 3500);
+  });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').then(reg => {
