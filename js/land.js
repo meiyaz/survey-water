@@ -5,6 +5,7 @@ import { DISTRICTS } from './districts.js';
 import { db, uid, getSettings, saveSettings } from './db.js';
 import { sheet, panel, popover, toast, esc, icon, copyText, shareOrDownload, confirmBox, $ } from './ui.js';
 import { measurePolygon, areaUnits, n0, n2, fmtDist, fmtLatLon, distanceToGeometry, polygonsOf } from './geo.js';
+import { openTools, bestSpotIn } from './tools.js';
 import { renderSketch, areaTable, svgToPng } from './sketch.js';
 
 const ESERVICES = 'https://eservices.tn.gov.in/eservicesnew/home.html';
@@ -20,7 +21,7 @@ export function initLand() {
 export function landHome() {
   sheet.show(`<div class="sh-head"><h2>Land records<span class="sub">Tap any spot on the map to see its survey number</span></h2>
       <button class="sh-close" data-a="saved" aria-label="My lands">${icon('star')}</button></div>
-    <div class="row" style="margin-top:8px"><button class="btn primary" data-a="here">${icon('gps')} Where I stand</button><button class="btn" data-a="search">${icon('search')} Find survey no.</button></div>`, 'peek');
+    <div class="row tiles" style="margin-top:8px"><button class="btn primary" data-a="here">${icon('gps')} Where I stand</button><button class="btn" data-a="search">${icon('search')} Find survey no.</button><button class="btn" data-a="tools">${icon('tools')} Tools</button></div>`, 'peek');
   bindHome();
 }
 function bindHome() {
@@ -28,6 +29,7 @@ function bindHome() {
   b.querySelector('[data-a="here"]')?.addEventListener('click', lookupHere);
   b.querySelector('[data-a="search"]')?.addEventListener('click', openSearch);
   b.querySelector('[data-a="saved"]')?.addEventListener('click', openSaved);
+  b.querySelector('[data-a="tools"]')?.addEventListener('click', openTools);
 }
 
 export function showLandLayer(on) {
@@ -106,7 +108,7 @@ function placeLine(p, v) {
   const vil = v?.village ? `${v.village} (${p.village_code})` : `Village ${p.village_code}`;
   return [vil, v?.taluk ? `${v.taluk} Tk` : '', v?.district ? `${v.district} Dt` : ''].filter(Boolean).join(' · ');
 }
-const sfNo = p => (p.sub_division ? `${p.survey_number}/${p.sub_division}` : p.survey_number) || p.kide;
+export const sfNo = p => (p.sub_division ? `${p.survey_number}/${p.sub_division}` : p.survey_number) || p.kide;
 
 let hlPoly;
 function showParcel(c, { fit = false } = {}) {
@@ -152,6 +154,7 @@ function showParcel(c, { fit = false } = {}) {
       <button class="btn" data-a="share">${icon('share')} Share</button>
       <button class="btn" data-a="nav">${icon('nav')} Navigate</button>
     </div>
+    <button class="btn water" style="width:100%;margin-top:8px" data-a="best">${icon('drop')} Best spot for a borewell here</button>
     <div class="section-title">Official records</div>
     <a class="btn" style="width:100%" href="${ESERVICES}" target="_blank" rel="noopener">${icon('doc')} Patta / Chitta / FMB – TN e-Services</a>
     <p class="note">Boundary and area come from TNGIS digitised cadastral maps and can differ from the legal FMB/patta extent. Use the official records for any legal or sale purpose.</p>`, 'half');
@@ -161,6 +164,7 @@ function showParcel(c, { fit = false } = {}) {
   b.querySelector('[data-a="close"]').onclick = () => { clearLand(); landHome(); };
   b.querySelector('[data-a="survey"]').onclick = () => loadWholeSurvey();
   b.querySelector('[data-a="sketch"]').onclick = () => openSketch();
+  b.querySelector('[data-a="best"]').onclick = () => bestSpotIn(c.geometry, `S.F. ${sfNo(p)}`);
   b.querySelector('[data-a="copy"]').onclick = e => { e.preventDefault(); copyText(fmtLatLon(pt[0], pt[1])); };
   b.querySelector('[data-a="save"]').onclick = () => saveParcel();
   b.querySelector('[data-a="share"]').onclick = () => shareOrDownload({

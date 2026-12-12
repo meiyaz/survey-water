@@ -285,13 +285,13 @@ export function pickOnMap({ title, html, onMove }) {
 
 /* ---------- Measure tool ---------- */
 let measuring = null;
-export function toggleMeasure(restoreSheet) {
+export function toggleMeasure(restoreSheet, draw = null) {
   if (measuring) { measuring.stop(); return; }
   const pts = [];
   const group = L.layerGroup().addTo(map);
   const btn = $('#measureBtn');
   btn.classList.add('active');
-  banner('Tap points on the map to measure');
+  banner(draw?.hint || 'Tap points on the map to measure');
   const render = () => {
     group.clearLayers();
     pts.forEach(p => L.circleMarker(p, { radius: 6, color: '#fff', weight: 2, fillColor: '#111827', fillOpacity: 1 }).addTo(group));
@@ -306,20 +306,22 @@ export function toggleMeasure(restoreSheet) {
     if (pts.length > 2) L.polygon(pts, { color: '#ffd400', weight: 0, fillOpacity: 0.18, interactive: false }).addTo(group);
     let total = 0;
     for (let i = 1; i < pts.length; i++) total += haversine([pts[i - 1].lat, pts[i - 1].lng], [pts[i].lat, pts[i].lng]);
-    let areaHtml = '';
+    let areaHtml = '', areaLine = '';
     if (pts.length > 2) {
       const loc = makeLocal(pts[0].lat, pts[0].lng);
       const a = areaUnits(Math.abs(ringAreaXY(pts.map(p => loc.fwd(p.lng, p.lat)))));
+      areaLine = ` · ${a.acres >= 1 ? `${n2(a.acres)} acres` : `${n2(a.cents)} cents`}`;
       areaHtml = `<div class="grid3" style="margin-top:8px"><div class="stat"><b>${n0(a.m2)}</b><small>sq. m</small></div><div class="stat"><b>${n2(a.cents)}</b><small>cents</small></div><div class="stat"><b>${n2(a.acres)}</b><small>acres</small></div></div>
         <div class="small muted" style="margin-top:6px">${n0(a.sqft)} sq.ft · ${a.haAre} Ha.Are · closing side ${fmtDist(haversine([pts[pts.length - 1].lat, pts[pts.length - 1].lng], [pts[0].lat, pts[0].lng]))}</div>`;
     }
-    sheet.show(`<div class="sh-head"><h2>Measure<span class="sub">${pts.length ? `${pts.length} point${pts.length > 1 ? 's' : ''}` : 'Tap the map to add points'}</span></h2>
+    sheet.show(`<div class="sh-head"><h2>${draw ? esc(draw.title) : 'Measure'}<span class="sub">${draw ? (pts.length ? `${pts.length} corner${pts.length > 1 ? 's' : ''}${areaLine || ' – tap at least 3'}` : 'Tap each corner, going round the field') : pts.length ? `${pts.length} point${pts.length > 1 ? 's' : ''}` : 'Tap the map to add points'}</span></h2>
         <button class="sh-close" data-m="done" aria-label="Close">${icon('close')}</button></div>
-      <div class="big-num">${fmtDist(total)}</div>${areaHtml}
-      <div class="row" style="margin-top:10px"><button class="btn" data-m="undo" ${pts.length ? '' : 'disabled'}>Undo</button><button class="btn" data-m="clear" ${pts.length ? '' : 'disabled'}>Clear</button><button class="btn primary" data-m="done">Done</button></div>`, pts.length > 2 ? 'half' : 'peek');
+      ${draw ? '' : `<div class="big-num">${fmtDist(total)}</div>${areaHtml}`}
+      <div class="row" style="margin-top:10px"><button class="btn" data-m="undo" ${pts.length ? '' : 'disabled'}>Undo</button><button class="btn" data-m="clear" ${pts.length ? '' : 'disabled'}>Clear</button><button class="btn primary" data-m="${draw ? 'use' : 'done'}" ${draw && pts.length < 3 ? 'disabled' : ''}>${draw ? esc(draw.done) : 'Done'}</button></div>`, pts.length > 2 && !draw ? 'half' : 'peek');
     sheet.body.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
       if (b.dataset.m === 'undo') { pts.pop(); render(); }
       else if (b.dataset.m === 'clear') { pts.length = 0; render(); }
+      else if (b.dataset.m === 'use') { const out = pts.slice(); restoreSheet = null; measuring.stop(); draw.onDone(out); }
       else measuring.stop();
     });
   };
@@ -337,3 +339,8 @@ export function toggleMeasure(restoreSheet) {
   render();
 }
 export const isMeasuring = () => !!measuring;
+/** Let the user tap the corners of an area. {title, hint, done (button text), onDone(points), onCancel}. */
+export function drawArea(o) {
+  if (measuring) measuring.stop();
+  toggleMeasure(o.onCancel, o);
+}
