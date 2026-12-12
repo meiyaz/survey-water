@@ -475,7 +475,7 @@ export function profileSvg(e, recs = []) {
       <text x="${pipeX}" y="${top - 11}" font-size="9.5" text-anchor="middle" fill="#1f2937" font-weight="700">bore</text>`;
   }
 
-  // Your borewell records as pipes on the far right: water strikes (ringed = main crack from a pump test),
+  // Your borewell records as pipes on the far right: water strikes (ringed = main crack, calculated or from a pump test),
   // measured water level, and how far the level fell while pumping
   const own = pipes.map((r, i) => {
     const x = W - 10 - (pipes.length - 1 - i) * 20, yb = Y(r.depth || 0);
@@ -532,7 +532,7 @@ function profileLegend(e, recs) {
     ${dp ? row('background:linear-gradient(#f1f5f9 0 34%,#93c5ea 34% 67%,#2f7fc1 67%);border:1.5px solid #1f2937', `<b>Bore pipe</b> – government borewells nearby (up to ${fmtDepth(dp.reach)} deep): where water stood inside them after the rains, in summer and in the driest month. It is often much deeper than in open wells, because bores draw water from deep cracks and pumping lowers it.`) : ''}
     ${recs.some(r => r.strikes?.length) ? row('background:#fff;border-bottom:4px solid #0369a1;border-radius:0', `<b>Thick blue zigzags</b> – real cracks: depths where water was struck in your borewell records within 5 km. Thicker = more water.`) : ''}
     ${e.latest != null ? row('background:#0f766e;clip-path:polygon(0 0,100% 0,50% 90%)', `<b>Now</b> – latest reading blended from the nearby ${wells} wells.`) : ''}
-    ${recs.length ? row('background:#e5e7eb;border:1px solid #475569', `<b>Your records</b> (nearest ${Math.min(3, recs.length)}) – drilled depth; <span style="color:#0ea5e9">●</span> water struck (bigger = more; ringed = main crack found by a pump test), <span style="color:#1d4ed8">▼</span> measured water level, <span style="color:#ea580c">┄</span> how far it fell while pumping; red = dry / failed.`) : ''}
+    ${recs.length ? row('background:#e5e7eb;border:1px solid #475569', `<b>Your records</b> (nearest ${Math.min(3, recs.length)}) – drilled depth; <span style="color:#0ea5e9">●</span> water struck (bigger = more; ringed = main crack feeding the bore), <span style="color:#1d4ed8">▼</span> measured water level, <span style="color:#ea580c">┄</span> how far it falls while pumping (calculated from water level and HP, or measured); red = dry / failed.`) : ''}
   </div>`;
 }
 
@@ -581,7 +581,7 @@ function depthTable(e, recs) {
   const own = recs.slice(0, 3).filter(r => r.swl != null || r.pumpLow || r.strikes.length).map(r => `<tr class="grp"><th colspan="3">Your ${esc(r.code)}${r.dist >= 5 ? ` (${fmtDist(r.dist)} away)` : ''}</th></tr>
     ${r.swl != null ? row('Water level, measured', fmtDepth(r.swl), r.swlDate ? esc(r.swlDate) : '') : ''}
     ${r.swlMin != null && r.swlMax > r.swlMin ? row('Your readings range', `${bare(r.swlMin)}–${fmtDepth(r.swlMax)}`, `${r.nRead} readings`) : ''}
-    ${r.pumpLow ? row('Lowest while pumping', fmtDepth(r.pumpLow), r.testDate ? `test ${esc(r.testDate)}` : '') : ''}
+    ${r.pumpLow ? row('Lowest while pumping', fmtDepth(r.pumpLow), r.testDate ? `test ${esc(r.testDate)}` : r.calcHp ? `calculated, ${r.calcHp} HP` : '') : ''}
     ${r.strikes.length ? row('Water struck at', r.strikes.map(s => bare(s.d)).join(', ') + ` ${unit}`, r.mainD != null ? `main: ${fmtDepth(r.mainD)}` : '') : ''}`).join('');
   return `<table class="gw-table"><thead><tr><th></th><th>Typical</th><th>Each nearby well</th></tr></thead><tbody>
     ${layer(e.layered ? `Open wells (${e.picks.length}, nearest ${fmtDist(e.nearest)})` : `Government wells (${e.picks.length}, nearest ${fmtDist(e.nearest)})`, e)}

@@ -6,7 +6,7 @@ import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg,
 import { db, uid, getSettings } from './db.js';
 import { analyse as analysePumpTest, openPumpTest } from './pumptest.js';
 import { openFlowMap } from './flowmap.js';
-import { openPumpCalc, inchToLph } from './pumpcalc.js';
+import { openPumpCalc, quickAnalysis, summaryHtml as pumpSummaryHtml, inchToLph } from './pumpcalc.js';
 import { sheet, panel, popover, toast, esc, icon, copyText, shareOrDownload, confirmBox, $, $$, vibrate, backLayer } from './ui.js';
 import { captureAveraged, quality, startCompass, keepAwake, watch, geoErrorText } from './gps.js';
 import { haversine, bearing, compass, fmtDist, fmtLatLon, toDMS, n0 } from './geo.js';
@@ -211,8 +211,8 @@ const strikesOf = w => (w.strikes?.length ? w.strikes : w.firstWaterFt ? [{ ft: 
 
 /**
  * Your drilled borewells within 5 km (`firstId` first, then nearest), in metres, for the depth profile: water
- * strikes, the latest measured water level and the range of your readings, and from the latest pump test the
- * lowest level while pumping and the main feeding crack.
+ * strikes, the latest measured water level and the range of your readings, and the lowest level while pumping
+ * and main feeding crack – from the latest pump test, else calculated when the motor and yield are recorded.
  */
 async function nearbyRecords(lat, lon, firstId) {
   const list = wells.filter(w => w.depthFt && !['candidate', 'recharge'].includes(w.status))
@@ -221,26 +221,29 @@ async function nearbyRecords(lat, lon, firstId) {
     .sort((a, b) => (a.w.id === firstId ? -1 : b.w.id === firstId ? 1 : a.d - b.d));
   const reads = {};
   for (const r of await db.all('readings')) if (r.swlFt != null) (reads[r.wellId] ||= []).push(r);
-  return list.map(({ w, d }) => {
+  return Promise.all(list.map(async ({ w, d }) => {
     const rs = (reads[w.id] || []).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     const last = rs[rs.length - 1], vals = rs.map(r => r.swlFt);
     const tests = (w.tests || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     const an = tests.length ? analysePumpTest(tests[tests.length - 1], w) : null;
-    const swlFt = last?.swlFt ?? w.swlFt ?? null;
+    const swlFt = last?.swlFt ?? w.swlFt ?? null, yl = yieldLphOf(w);
+    const calc = !an?.ok && w.status !== 'dry' && w.motorHp && yl && swlFt != null
+      ? await quickAnalysis({ depthFt: w.depthFt, swlFt, refSwl: w.swlFt ?? swlFt, pumpFt: w.pumpFt, hp: w.motorHp, yieldLph: yl, diaIn: +w.diaIn || null, strikes: strikesOf(w) }) : null;
     return {
       id: w.id, code: w.code, name: w.name, dist: d, depth: w.depthFt * FT, swl: swlFt != null ? swlFt * FT : null, swlDate: last?.date || null,
       swlMin: vals.length ? Math.min(...vals) * FT : null, swlMax: vals.length ? Math.max(...vals) * FT : null, nRead: vals.length,
-      pumpLow: an?.ok ? an.maxLvl * FT : null, mainD: an?.ok && an.main ? an.main.ft * FT : null, testDate: an?.ok ? tests[tests.length - 1].date : null,
+      pumpLow: an?.ok ? an.maxLvl * FT : calc ? calc.sim.lowest * FT : null, testDate: an?.ok ? tests[tests.length - 1].date : null,
+      mainD: an?.ok ? (an.main ? an.main.ft * FT : null) : calc?.main?.add != null ? calc.main.ft * FT : null, calcHp: calc ? w.motorHp : null,
       strikes: strikesOf(w).map(x => ({ d: x.ft * FT, q: x.q ?? null })), dry: w.status === 'dry', color: (STATUS[w.status] || STATUS.working).color,
     };
-  });
+  }));
 }
 const profileOpts = async (lat, lon, firstId, title) => ({
   title, bores: await nearbyRecords(lat, lon, firstId), onRecord: id => showWell(id, { fly: true }), onAdd: addWell,
   onFlow: () => openFlowMap(lat, lon, { title, onClose: () => (firstId ? showWell(firstId) : boreHome()) }),
 });
 
-/* ---------- Motor hours & irrigation ---------- */
+/* ---------- Pump analysis (from water level and motor HP) ---------- */
 const median = a => { const b = a.filter(x => x != null && Number.isFinite(x)).sort((x, y) => x - y); return b.length ? (b.length % 2 ? b[b.length >> 1] : (b[b.length / 2 - 1] + b[b.length / 2]) / 2) : null; };
 /** A record's yield in litres an hour: its own figure, else the total flow after the last water strike. */
 function yieldLphOf(w) {
@@ -251,8 +254,8 @@ function yieldLphOf(w) {
 }
 const hpFor = ft => (ft <= 300 ? 3 : ft <= 500 ? 5 : ft <= 750 ? 7.5 : ft <= 1000 ? 10 : 12.5);
 
-/** Open the motor-hours calculator for a borewell record, a candidate site, or a planned bore at a point. */
-async function motorCalc(w, lat, lon) {
+/** Starting values of the pump analysis for a borewell record, a candidate site, or a planned bore at a point. */
+async function pumpInputs(w, lat, lon) {
   const e = await estimateAt(lat, lon).catch(() => null), lay = e?.deep || e;
   const choices = lay ? [['After rains', lay.high], ['Summer', lay.low], ['Driest', lay.deep5]].filter(([, m]) => m != null).map(([label, m]) => ({ label, ft: m / FT })) : [];
   const summer = choices.find(c => c.label === 'Summer')?.ft;
@@ -263,22 +266,28 @@ async function motorCalc(w, lat, lon) {
     if (measured != null) choices.unshift({ label: 'Measured', ft: measured });
     const tests = (w.tests || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     const an = tests.length ? analysePumpTest(tests[tests.length - 1], w) : null;
-    return openPumpCalc(w.code, {
-      depthFt: w.depthFt, swlFt: measured ?? summer ?? null, swlChoices: choices, pumpFt: w.pumpFt, hp: w.motorHp, yieldLph: yieldLphOf(w),
-      diaIn: +w.diaIn || null, strikes: strikesOf(w), spec: an?.ok && an.spec ? an.spec : null,
-      note: lay ? `Water levels in ${lay === e?.deep ? 'govt borewells' : 'govt wells'} nearby can be picked under the water level.` : '',
-    });
+    const guess = [!w.motorHp && 'motor HP', !yieldLphOf(w) && 'yield', !w.pumpFt && 'pump depth', measured == null && 'water level'].filter(Boolean);
+    return {
+      title: w.code, depthFt: w.depthFt, swlFt: measured ?? summer ?? null, refSwl: w.swlFt ?? measured ?? summer ?? null, swlChoices: choices,
+      pumpFt: w.pumpFt, hp: w.motorHp || hpFor(w.pumpFt || w.depthFt), hpGuess: !w.motorHp, swlGuess: measured == null, yieldLph: yieldLphOf(w), diaIn: +w.diaIn || null,
+      strikes: strikesOf(w), spec: an?.ok && an.spec ? an.spec : null, specSwl: an?.ok ? an.swl : null,
+      note: guess.length ? `Not in this bore's record, so guessed: ${guess.join(', ')}. Change them here, or save them with Edit.` : '',
+    };
   }
   // A planned bore: depth and yield from your records within 5 km, the water level from government wells
   const others = wells.filter(x => x.depthFt && !['candidate', 'recharge'].includes(x.status) && haversine([lat, lon], [x.lat, x.lon]) <= 5000);
   const depth = Math.round((median(others.map(x => x.depthFt)) || (w?.site?.gw?.deep?.reach ? Math.max(600, w.site.gw.deep.reach / FT * 1.5) : 600)) / 10) * 10;
   const yl = median(others.map(yieldLphOf));
-  openPumpCalc(w?.code || 'planned bore', {
-    depthFt: depth, swlFt: summer ?? null, swlChoices: choices, pumpFt: depth - 40, hp: hpFor(depth), yieldLph: yl || inchToLph(1), diaIn: 6.5, strikes: [],
+  // Cracks: those of the nearest recorded bore that has them
+  const near = others.filter(x => x.status !== 'dry' && strikesOf(x).length).map(x => ({ x, d: haversine([lat, lon], [x.lat, x.lon]) })).sort((a, b) => a.d - b.d)[0];
+  return {
+    title: w?.code || 'planned bore', depthFt: depth, swlFt: summer ?? null, swlChoices: choices, pumpFt: depth - 40, hp: hpFor(depth), yieldLph: yl || inchToLph(1), diaIn: 6.5,
+    strikes: near ? strikesOf(near.x) : [], fromNear: near ? `your record ${near.x.code}, ${fmtDist(near.d)} away` : '',
     note: others.length ? `Starting numbers for a planned bore: depth and yield from ${others.length} recorded bore${others.length > 1 ? 's' : ''} within 5 km, water level from government wells nearby.`
       : 'Starting numbers for a planned bore: water level from government wells nearby; depth and yield are typical guesses – change them to what bores near you give.',
-  });
+  };
 }
+const openPump = async (w, lat, lon, onManual) => { const d = await pumpInputs(w, lat, lon); openPumpCalc(d.title, { ...d, onManual }); };
 
 /** No precise capture needed for a water-depth lookup: a single GPS fix or a point on the map. */
 function depthHere() {
@@ -403,8 +412,8 @@ function accText(w) {
 /* ---------- Detail ---------- */
 function pumpTestsHtml(w) {
   const tests = (w.tests || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  if (!tests.length) return `<p class="hint">${strikesOf(w).length ? 'Measure the water level while pumping to see which of the cracks this bore was drilled through is feeding it.' : 'Add the depths where water was struck (Edit), then measure the water level while pumping to see which crack feeds this bore.'}</p>`;
-  return `<ul class="list">${tests.map(t => {
+  if (!tests.length) return '';
+  return `<div class="small muted" style="margin-top:8px">Measured pump tests</div><ul class="list">${tests.map(t => {
     const an = analysePumpTest(t, w);
     return `<li data-test="${esc(t.id)}"><div class="grow"><div class="t">${esc(t.date || '')}${an.ok && an.main ? ` · main crack ${showDepth(an.main.ft)}` : ''}</div>
       <div class="s">${an.ok ? `At rest ${showDepth(an.swl)} → ${showDepth(an.maxLvl)} while pumping${an.breaks.length ? ` · ${an.breaks.length} crack${an.breaks.length > 1 ? 's' : ''} seen` : ''}` : 'Incomplete – tap to continue'}</div></div></li>`;
@@ -441,11 +450,12 @@ export async function showWell(id, { fly = false } = {}) {
       ${readings.length > 1 ? sparkline(readings) : ''}
       ${readings.length ? `<ul class="list">${readings.slice(-4).reverse().map(r => `<li data-r="${r.id}"><div class="grow"><div class="t">${esc(r.date)}</div><div class="s">${r.swlFt != null ? `Water level ${showDepth(r.swlFt)}` : ''}${r.yield ? ` · ${showYield(r)}` : ''}${r.tds ? ` · TDS ${r.tds}` : ''}${r.note ? ` · ${esc(r.note)}` : ''}</div></div><div class="r"><button class="btn small danger" data-rdel="${r.id}" aria-label="Delete reading">${icon('trash')}</button></div></li>`).join('')}</ul>` : '<p class="hint">Log water level / yield every few months to see the trend.</p>'}
       <button class="btn" style="width:100%" data-a="reading">${icon('chart')} Add reading</button>
-      <div class="section-title">Which crack gives the water</div>
-      ${pumpTestsHtml(w)}
-      <button class="btn" style="width:100%" data-a="ptest">${icon('drop')} Pump test – find the water crack</button>`}
-    <div class="section-title">Water flow & motor</div>
-    <div class="row"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button><button class="btn" data-a="pcalc">${icon('chart')} Motor hours</button></div>
+      <div class="section-title">Pump analysis</div>
+      <div id="pumpSum"><p class="hint">Calculating…</p></div>
+      <button class="btn water" style="width:100%" data-a="pcalc">${icon('chart')} Full analysis – change water level or HP</button>
+      ${pumpTestsHtml(w)}`}
+    <div class="section-title">${cand ? 'Water flow & pump' : 'Underground water flow'}</div>
+    <div class="row"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button>${cand ? `<button class="btn" data-a="pcalc">${icon('chart')} Pump analysis</button>` : ''}</div>
     <div class="section-title">Photos</div>
     <div class="photos">${photos.map(p => `<img data-ph="${p.id}" alt="Photo" src="${URL.createObjectURL(p.blob)}">`).join('')}<label class="add">${icon('camera')}<input type="file" accept="image/*" capture="environment" hidden data-a="photo"></label></div>
     <dl class="kv card">
@@ -482,9 +492,13 @@ export async function showWell(id, { fly = false } = {}) {
   b.querySelector('[data-a="recheck"]')?.addEventListener('click', () => runSiteCheck(w.lat, w.lon, { acc: w.acc, existing: w }));
   b.querySelector('[data-a="depth"]').onclick = async () => openProfile(w.lat, w.lon, await profileOpts(w.lat, w.lon, w.id, `Water depth at ${w.code}`));
   b.querySelector('[data-a="flow"]').onclick = () => openFlowMap(w.lat, w.lon, { title: `${w.code}${w.name ? ` · ${w.name}` : ''}`, onClose: () => showWell(w.id) });
-  b.querySelector('[data-a="pcalc"]').onclick = () => motorCalc(w, w.lat, w.lon);
   const afterTest = async w2 => { await reload(); showWell(w2.id); };
-  b.querySelector('[data-a="ptest"]')?.addEventListener('click', () => openPumpTest(w, { onSaved: afterTest }));
+  b.querySelector('[data-a="pcalc"]').onclick = () => openPump(w, w.lat, w.lon, cand ? null : () => openPumpTest(w, { onSaved: afterTest }));
+  const sumBox = b.querySelector('#pumpSum');
+  if (sumBox) (w.status === 'recharge' ? Promise.resolve('<p class="hint">This is a recharge bore.</p>')
+    : !w.depthFt ? Promise.resolve('<p class="hint">Add the bore depth (Edit) to calculate how long the motor runs and which crack gives the water.</p>')
+      : pumpInputs(w, w.lat, w.lon).then(pumpSummaryHtml)).then(h => { if (sumBox.isConnected) sumBox.innerHTML = h; })
+    .catch(() => { if (sumBox.isConnected) sumBox.innerHTML = '<p class="hint">Could not calculate this now.</p>'; });
   b.querySelectorAll('[data-test]').forEach(li => li.onclick = () => openPumpTest(w, { test: w.tests.find(t => t.id === li.dataset.test), onSaved: afterTest }));
   b.querySelectorAll('[data-rdel]').forEach(x => x.onclick = async e => {
     e.stopPropagation();
@@ -713,7 +727,7 @@ async function runSiteCheck(lat, lon, { acc, pos, existing } = {}) {
     ${gw ? `${gwSummaryHtml(gw)}<div class="gw-profile">${profileSvg(gw, bores)}</div>
       <button class="btn" style="width:100%" data-a="depth">${icon('drop')} Full depth profile & wells used</button>`
     : '<p class="hint">No government water-level well with recent readings within 15 km.</p>'}
-    <div class="row" style="margin-top:8px"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button><button class="btn" data-a="pcalc">${icon('chart')} Motor hours</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button><button class="btn" data-a="pcalc">${icon('chart')} Pump analysis</button></div>
     <dl class="kv card">
       <dt>Landform</dt><dd>${esc(r.prospect?.chain || (ctx.errors.includes('geomorph') ? 'unavailable' : 'not mapped'))}</dd>
       <dt>Prospect (landform)</dt><dd>${esc(r.prospect?.level || '–')}</dd>
@@ -734,7 +748,7 @@ async function runSiteCheck(lat, lon, { acc, pos, existing } = {}) {
   b.querySelector('[data-a="gwp"]').onclick = () => enableOverlay('gwp', true);
   b.querySelector('[data-a="depth"]')?.addEventListener('click', async () => openProfile(lat, lon, { ...(await profileOpts(lat, lon, null, 'Water depth at this site')), bores }));
   b.querySelector('[data-a="flow"]').onclick = () => { cleanup(); openFlowMap(lat, lon, { title: 'This site', onClose: () => runSiteCheck(lat, lon, { acc, pos, existing }) }); };
-  b.querySelector('[data-a="pcalc"]').onclick = () => motorCalc(existing || { site }, lat, lon);
+  b.querySelector('[data-a="pcalc"]').onclick = () => openPump(existing || { site }, lat, lon);
   b.querySelector('[data-a="save"]').onclick = async () => {
     cleanup();
     if (existing) {
