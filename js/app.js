@@ -8,7 +8,7 @@ import { initTools } from './tools.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 let mode = 'land';
 
 async function setMode(m, { initial = false } = {}) {

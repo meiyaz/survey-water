@@ -315,7 +315,7 @@ export async function placeNow({ bore = () => false, near = null } = {}) {
   const c = seenCentre(), close = map.getZoom() >= 14, px = w => map.latLngToContainerPoint([w.lat, w.lon]).distanceTo(map.latLngToContainerPoint([c.lat, c.lon]));
   const from = p => wells.filter(bore).sort((a, b) => haversine([p.lat, p.lon], [a.lat, a.lon]) - haversine([p.lat, p.lon], [b.lat, b.lon]))[0];
   const me = f => ({ lat: f.lat, lon: f.lon, acc: f.acc, w: null, label: 'where you are', how: 'gps' });
-  const mid = how => ({ ...c, w: null, label: 'this spot', how });
+  const mid = how => ({ ...c, w: null, label: how === 'rough' ? 'middle of the map' : 'this spot', how });
   let fix = getLastFix();
   if (close) {
     const w = from(c);
@@ -334,10 +334,10 @@ export async function placeNow({ bore = () => false, near = null } = {}) {
 export async function boreAnalysis(at) {
   const d = await pumpInputs(at.w || {}, at.lat, at.lon), a = await analysisFor(d), { p } = a, own = !!d.guess;
   const nums = `${Math.round(p.depthFt)} ft deep, pump at ${Math.round(p.pumpFt)} ft, ${p.hp} HP, water at ${Math.round(p.swlFt)} ft, ${p.powerHrs} h of power a day`;
-  const line = (own ? `Worked out for <b>${esc(at.w.code)}</b>: ${nums}.${d.guess.length ? ` Not in its record, so usual values are used for: ${d.guess.join(', ')}.` : ''}`
+  const line = (at.how === 'rough' ? '<b>Your position was not found, so this is only for the middle of the map.</b> Zoom in to your land, or turn on location, and open this again. ' : '') + (own ? `Worked out for <b>${esc(at.w.code)}</b>: ${nums}.${d.guess.length ? ` Not in its record, so usual values are used for: ${d.guess.join(', ')}.` : ''}`
     : `${at.w ? `The depth of <b>${esc(at.w.code)}</b> is not recorded` : '<b>No bore is recorded here</b>'}, so this is for a usual bore in this area: ${nums}.`)
     + (a.none ? ' <b>The water stands at or below the pump.</b>' : '')
-    + (at.how === 'bore' ? ' For another bore, tap it on the map and use the buttons there.' : at.how ? ' For another place, move the map there and open this again.' : '');
+    + (at.how === 'bore' ? ' For another bore, tap it on the map and use the buttons there.' : at.how && at.how !== 'rough' ? ' For another place, move the map there and open this again.' : '');
   return { ...a, d: { ...d, swlFt: p.swlFt, refSwl: p.refSwl }, line };
 }
 

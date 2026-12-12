@@ -1,5 +1,5 @@
 // LandWell service worker: offline app shell, cached map tiles, last-known land lookups.
-const VERSION = 'v1.7.0';
+const VERSION = 'v1.7.1';
 const SHELL = `lw-shell-${VERSION}`;
 const TILES = 'lw-tiles-v1';
 const API = 'lw-api-v1';
