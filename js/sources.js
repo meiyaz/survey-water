@@ -94,14 +94,15 @@ export function fromMerc(g) {
   return { type: g.type, coordinates: walk(g.coordinates, DEPTH[g.type]) };
 }
 
-/** WMS GetFeatureInfo at a point. Returns features with lon/lat geometry. */
-export async function featureInfo(layer, lat, lon, { half = 30, count = 1 } = {}) {
+/** WMS GetFeatureInfo at a point. Returns features with lon/lat geometry – or, with `props`, only those properties. */
+export async function featureInfo(layer, lat, lon, { half = 30, count = 1, props } = {}) {
   const [x, y] = latLngToMerc(lat, lon);
   const p = new URLSearchParams({
     SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetFeatureInfo', LAYERS: layer, QUERY_LAYERS: layer, STYLES: '',
     FORMAT: 'image/png', INFO_FORMAT: 'application/json', I: '50', J: '50', WIDTH: '101', HEIGHT: '101',
     CRS: 'EPSG:3857', BBOX: `${x - half},${y - half},${x + half},${y + half}`, FEATURE_COUNT: String(count),
   });
+  if (props) p.set('propertyName', props.join(','));
   const j = await getJSON(`${TNGIS_WMS}?${p}`);
   return (j.features || []).map(f => ({ ...f, geometry: fromMerc(f.geometry) }));
 }
@@ -169,11 +170,14 @@ function nearest(feats, lat, lon, nameFn) {
   return best;
 }
 
+/** Landform at a point. Names only: one landform's outline can be 17 MB. */
+export const landformAt = (lat, lon) => featureInfo(LYR.geomorph, lat, lon, { props: ['descr_l1', 'descr_l2', 'descr_l3', 'descr_l4', 'descr_l5'] }).then(([f]) => f?.properties || null);
+
 export async function siteContext(lat, lon) {
   const box = (d) => [lon - d, lat - d, lon + d, lat + d];
   const tasks = {
-    geomorph: featureInfo(LYR.geomorph, lat, lon).then(([f]) => f?.properties || null),
-    soil: featureInfo(LYR.soil, lat, lon).then(([f]) => f?.properties || null),
+    geomorph: landformAt(lat, lon),
+    soil: featureInfo(LYR.soil, lat, lon, { props: ['descriptio'] }).then(([f]) => f?.properties || null),
     elevation: featureInfo(LYR.elevation, lat, lon).then(([f]) => f?.properties?.GRAY_INDEX ?? null),
     slope: featureInfo(LYR.slope, lat, lon).then(([f]) => f?.properties?.GRAY_INDEX ?? null),
     drainage: wfs(LYR.drainage, { bbox: box(0.012), max: 300 }).then(fs =>

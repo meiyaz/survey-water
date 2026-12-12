@@ -33,7 +33,7 @@ async function loadTile(z, x, y) {
 }
 
 /** Ground height (m) anywhere in the box [s, w, n, e], from terrain tiles at zoom z, with bilinear smoothing. */
-async function demSampler(s, w, n, e, z) {
+export async function demSampler(s, w, n, e, z) {
   const x0 = Math.floor((lon2x(w, z) * 256 - 2) / 256), x1 = Math.floor((lon2x(e, z) * 256 + 2) / 256);
   const y0 = Math.floor((lat2y(n, z) * 256 - 2) / 256), y1 = Math.floor((lat2y(s, z) * 256 + 2) / 256);
   if ((x1 - x0 + 1) * (y1 - y0 + 1) > 9) throw new Error('Area too large');
@@ -48,7 +48,7 @@ async function demSampler(s, w, n, e, z) {
 }
 
 /* ---------- Grid helpers ---------- */
-function blur(v, n, r) {
+export function blur(v, n, r) {
   const tmp = new Float64Array(n * n), out = new Float64Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     let t = 0, c = 0;
@@ -64,7 +64,7 @@ function blur(v, n, r) {
 }
 
 /** Raise every hollow to its spill level (priority flood), so water can always flow on to the edge. */
-function fillHollows(h, n) {
+export function fillHollows(h, n) {
   const f = Float64Array.from(h), done = new Uint8Array(n * n), heap = [];
   const push = (v, k) => {
     heap.push([v, k]);
@@ -99,7 +99,7 @@ function fillHollows(h, n) {
 }
 
 /** Steepest-descent neighbour of each cell (-1 = flows out of the map), and the area (cells) draining through it. */
-function route(f, n) {
+export function route(f, n) {
   const rec = new Int32Array(n * n).fill(-1);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i; let best = 0;

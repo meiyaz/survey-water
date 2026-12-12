@@ -21,6 +21,8 @@ const FT = 0.3048;
 /** Drillers give yield in inches: the depth of water flowing over a 90° V-notch. Flow ≈ 597 L/hr × inches^2.5. */
 export const inchToLph = q => 597 * Math.pow(Math.max(0, q), 2.5);
 export const lphToInch = l => Math.pow(Math.max(0, l) / 597, 0.4);
+/** A usual motor size for a bore this deep. */
+export const hpFor = ft => (ft <= 300 ? 3 : ft <= 500 ? 5 : ft <= 750 ? 7.5 : ft <= 1000 ? 10 : 12.5);
 const HP_CHOICES = [1.5, 2, 3, 5, 7.5, 10, 12.5, 15];
 /** Peak water need (mm a day) of common Tamil Nadu crops, and how much of the water each method puts to use. */
 const CROPS = { banana: ['Banana', 5.5], coconut: ['Coconut', 4.5], sugarcane: ['Sugarcane', 6], paddy: ['Paddy', 8], turmeric: ['Turmeric', 5], veg: ['Vegetables', 5], groundnut: ['Groundnut / pulses', 4.5], maize: ['Maize / millets', 4.5], fodder: ['Fodder grass', 5.5] };

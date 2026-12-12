@@ -4,10 +4,11 @@ import { initMap, map, setMapMode, showLayersPanel, startLocating, toggleMeasure
 import { initLand, landHome, landResume, onLandMapClick, showLandLayer, lookup } from './land.js';
 import { initBore, boreHome, showBoreLayer } from './bore.js';
 import { openExport } from './io.js';
+import { initTools } from './tools.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 let mode = 'land';
 
 async function setMode(m, { initial = false } = {}) {
@@ -137,10 +138,11 @@ function openAbout() {
     title: 'About LandWell',
     body: `<p><b>LandWell ${VERSION}</b> – two tools in one app:</p>
       <p><b>Land</b>: tap the map or use GPS to see the Tamil Nadu survey number, subdivision, ULPIN and extent; search by district / taluk / village / survey number; FMB-style sketch with side lengths.</p>
-      <p><b>Borewell</b>: mark borewells by averaged GPS, keep depth / yield / water-level history and photos, walk back to a buried bore with the compass guide, and screen new drilling points.</p>
+      <p><b>Borewell</b>: mark borewells by averaged GPS, keep depth / yield / water-level history and photos, walk back to a buried bore with the compass guide, and screen new drilling points. <b>Tools</b> finds the best spot in a field, works out the drilling cost, logs the drilling day and analyses the pump.</p>
       <div class="section-title">Data sources</div>
       <ul style="padding-left:18px;line-height:1.5">
         <li>Cadastral parcels, villages, geomorphology, soil, slope, elevation, drainage, water bodies – <b>TNGIS</b>, Government of Tamil Nadu (public map services).</li>
+        <li>Ground height – SRTM (NASA), via AWS Terrain Tiles.</li>
         <li>Ground Water Prospects – <b>NRSC / ISRO Bhuvan</b>.</li>
         <li>Water levels in government observation wells – <b>Tamil Nadu Surface Water & Ground Water Department</b>, published on the National Water Data Portal (NWDP, non-commercial licence). Bundled with the app; refreshed when the app is updated.</li>
         <li>Satellite imagery – Esri World Imagery. Streets – © OpenStreetMap contributors. Place search – Nominatim.</li>
@@ -157,6 +159,7 @@ async function boot() {
   await initMap();
   initLand();
   await initBore();
+  initTools({ bore: async () => { if (mode !== 'bore') await setMode('bore'); } });
 
   $$('.tabbar button').forEach(b => b.onclick = () => b.dataset.mode !== mode && setMode(b.dataset.mode));
   $('#layersBtn').onclick = showLayersPanel;
