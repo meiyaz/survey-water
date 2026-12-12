@@ -6,10 +6,13 @@ import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg,
 import { db, uid, getSettings } from './db.js';
 import { analyse as analysePumpTest, openPumpTest } from './pumptest.js';
 import { openFlowMap } from './flowmap.js';
-import { openPumpCalc, quickAnalysis, summaryHtml as pumpSummaryHtml, inchToLph, hpFor } from './pumpcalc.js';
+import { openPumpCalc, quickAnalysis, analysisFor, summaryHtml as pumpSummaryHtml, inchToLph, hpFor } from './pumpcalc.js';
 import { openDrillLog, readLog, stripSvg } from './drilllog.js';
 import { openDrillCost } from './drillcost.js';
 import { openTools } from './tools.js';
+import { openWaterToday } from './watertoday.js';
+import { openLowWater } from './lowwater.js';
+import { openSizing } from './sizing.js';
 import { sheet, panel, popover, toast, esc, icon, copyText, shareOrDownload, confirmBox, $, $$, vibrate, backLayer } from './ui.js';
 import { captureAveraged, quality, startCompass, keepAwake, watch, geoErrorText } from './gps.js';
 import { haversine, bearing, compass, fmtDist, fmtLatLon, toDMS, n0 } from './geo.js';
@@ -266,16 +269,16 @@ async function pumpInputs(w, lat, lon) {
   const drilled = w && w.depthFt && !['candidate', 'recharge'].includes(w.status);
   if (drilled) {
     const reads = (await db.byIndex('readings', 'wellId', w.id)).filter(r => r.swlFt != null).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    const measured = reads[reads.length - 1]?.swlFt ?? w.swlFt ?? null;
+    const lastR = reads[reads.length - 1], measured = lastR?.swlFt ?? w.swlFt ?? null, day = lastR ? lastR.date : w.drilledOn;
     if (measured != null) choices.unshift({ label: 'Measured', ft: measured });
     const tests = (w.tests || []).slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     const an = tests.length ? analysePumpTest(tests[tests.length - 1], w) : null;
     const guess = [!w.motorHp && 'motor HP', !yieldLphOf(w) && 'yield', !w.pumpFt && 'pump depth', measured == null && 'water level'].filter(Boolean);
     return {
-      title: w.code, depthFt: w.depthFt, swlFt: measured ?? summer ?? null, refSwl: w.swlFt ?? measured ?? summer ?? null, swlChoices: choices,
+      title: w.code, guess, measured: measured != null ? { ft: measured, month: day ? +day.slice(5, 7) - 1 : null, date: day || null } : null, depthFt: w.depthFt, swlFt: measured ?? summer ?? null, refSwl: w.swlFt ?? measured ?? summer ?? null, swlChoices: choices,
       pumpFt: w.pumpFt, hp: w.motorHp || hpFor(w.pumpFt || w.depthFt), hpGuess: !w.motorHp, swlGuess: measured == null, yieldLph: yieldLphOf(w), diaIn: +w.diaIn || null,
       strikes: strikesOf(w), spec: an?.ok && an.spec ? an.spec : null, specSwl: an?.ok ? an.swl : null,
-      note: guess.length ? `Not in this bore's record, so guessed: ${guess.join(', ')}. Change them here, or save them with Edit.` : '',
+      note: guess.length ? `Not in this bore's record, so usual values are used: ${guess.join(', ')}. Add them with Edit for a closer answer.` : '',
     };
   }
   // A planned bore: depth and yield from your records within 5 km, the water level from government wells
@@ -285,53 +288,72 @@ async function pumpInputs(w, lat, lon) {
   // Cracks: those of the nearest recorded bore that has them
   const near = others.filter(x => x.status !== 'dry' && strikesOf(x).length).map(x => ({ x, d: haversine([lat, lon], [x.lat, x.lon]) })).sort((a, b) => a.d - b.d)[0];
   return {
-    title: w?.code || 'planned bore', depthFt: depth, swlFt: summer ?? null, swlChoices: choices, pumpFt: depth - 40, hp: hpFor(depth), yieldLph: yl || inchToLph(1), diaIn: 6.5,
+    title: w?.code || 'planned bore', depthFt: depth, swlFt: summer ?? null, swlChoices: choices, pumpFt: depth - 40, hp: w?.motorHp || hpFor(depth), yieldLph: yl || inchToLph(1), diaIn: 6.5,
     strikes: near ? strikesOf(near.x) : [], fromNear: near ? `your record ${near.x.code}, ${fmtDist(near.d)} away` : '',
-    note: others.length ? `Starting numbers for a planned bore: depth and yield from ${others.length} recorded bore${others.length > 1 ? 's' : ''} within 5 km, water level from government wells nearby.`
-      : 'Starting numbers for a planned bore: water level from government wells nearby; depth and yield are typical guesses – change them to what bores near you give.',
+    note: others.length ? `For a usual bore here: depth and yield from ${others.length} recorded bore${others.length > 1 ? 's' : ''} within 5 km, water level from government wells nearby.`
+      : 'For a usual bore here: water level from government wells nearby; depth and yield are typical guesses. Record bores near you for a closer answer.',
   };
 }
 const openPump = async (w, lat, lon, onManual) => { const d = await pumpInputs(w, lat, lon); openPumpCalc(d.title, { ...d, onManual }); };
 
-/** No precise capture needed for a water-depth lookup: a single GPS fix or a point on the map. */
-export function depthHere() {
-  spotHere('Water depth – where?', async pos => openProfile(pos.lat, pos.lon, await profileOpts(pos.lat, pos.lon)));
+/* ---------- Where a tool works: found, never asked ---------- */
+const inUse = w => ['working', 'low', 'seasonal'].includes(w.status);
+/** The middle of the part of the map not covered by the sheet. */
+function seenCentre() {
+  const s = map.getSize(), y = (70 + Math.max(120, window.innerHeight - sheet.visible())) / 2, c = map.containerPointToLatLng([s.x / 2, Math.min(y, s.y)]);
+  return { lat: c.lat, lon: c.lng };
 }
-function spotHere(title, go) {
-  const p = popover(`<h3>${esc(title)}</h3>
-    <ul class="menu-list">
-      <li><button data-m="gps">${icon('gps')}<span><b>Where I am now</b><br><span class="small muted">Uses your current GPS position.</span></span></button></li>
-      <li><button data-m="map">${icon('target')}<span><b>Pick on the map</b><br><span class="small muted">Any spot, e.g. a plot you plan to drill.</span></span></button></li>
-    </ul>`);
-  p.el.querySelectorAll('[data-m]').forEach(btn => btn.onclick = async () => {
-    p.close();
-    let pos = null;
-    if (btn.dataset.m === 'gps') {
-      toast('Getting your position…');
-      try { const f = await nextFix(20000); pos = { lat: f.lat, lon: f.lon }; } catch (e) { toast(e.message, 4000); }
-    } else {
-      pos = await pickPosition('Pick the spot');
-      boreHome();
-    }
-    if (pos) go(pos);
-  });
+/**
+ * The place a tool is for: {lat, lon, w, label, how}. `bore`: which records count (a motor tool takes any such bore on
+ * screen, else the nearest one when the map is zoomed out). `near`: only a bore this close (pixels) to the middle
+ * of the map counts, for tools about a spot. Then the middle of the map when zoomed in, GPS, and last the middle again.
+ */
+export async function placeNow({ bore = () => false, near = null } = {}) {
+  const asBore = w => ({ lat: w.lat, lon: w.lon, w, label: w.code, how: 'bore' });
+  const open = wells.find(w => w.id === selectedId);
+  if (open && bore(open)) return asBore(open);
+  const c = seenCentre(), close = map.getZoom() >= 14, px = w => map.latLngToContainerPoint([w.lat, w.lon]).distanceTo(map.latLngToContainerPoint([c.lat, c.lon]));
+  const from = p => wells.filter(bore).sort((a, b) => haversine([p.lat, p.lon], [a.lat, a.lon]) - haversine([p.lat, p.lon], [b.lat, b.lon]))[0];
+  const me = f => ({ lat: f.lat, lon: f.lon, acc: f.acc, w: null, label: 'where you are', how: 'gps' });
+  const mid = how => ({ ...c, w: null, label: 'this spot', how });
+  let fix = getLastFix();
+  if (close) {
+    const w = from(c);
+    if (w && (near != null ? px(w) <= near : map.getBounds().contains([w.lat, w.lon]))) return asBore(w);
+    return fix && haversine([fix.lat, fix.lon], [c.lat, c.lon]) < 60 ? me(fix) : mid('map');
+  }
+  if (near == null && from(c)) return asBore(from(fix || c));
+  if (!fix) { toast('Finding where you are…', 4000); fix = await nextFix(6000).catch(() => null); }
+  if (fix) return me(fix);
+  const w = wells.filter(x => x.status !== 'recharge').sort((a, b) => haversine([c.lat, c.lon], [a.lat, a.lon]) - haversine([c.lat, c.lon], [b.lat, b.lon]))[0];
+  if (w) return bore(w) ? asBore(w) : { lat: w.lat, lon: w.lon, w: null, label: 'this spot', how: 'map' };
+  toast('Showing the middle of the map. Zoom in to your land for your own result.', 5000);
+  return mid('rough');
 }
-/** Pick one of the recorded bores and sites, or any other spot; then `go({lat, lon, w})`. */
-function boreOrSpot(title, where, go) {
-  const fix = getLastFix(), c = map.getCenter(), at = fix ? [fix.lat, fix.lon] : [c.lat, c.lng];
-  const near = wells.filter(w => w.status !== 'recharge').map(w => ({ w, d: haversine(at, [w.lat, w.lon]) })).sort((a, b) => a.d - b.d).slice(0, 5);
-  if (!near.length) return spotHere(where, go);
-  const p = popover(`<h3>${esc(title)}</h3><ul class="menu-list">
-    ${near.map(({ w, d }) => `<li><button data-id="${w.id}"><span class="dot" style="background:${(STATUS[w.status] || STATUS.working).color};flex:0 0 12px"></span><span><b>${esc(w.code)}${w.name ? ` · ${esc(w.name)}` : ''}</b><br><span class="small muted">${esc((STATUS[w.status] || {}).label || '')} · ${fmtDist(d)} away</span></span></button></li>`).join('')}
-    <li><button data-id="">${icon('target')}<span><b>Another spot</b><br><span class="small muted">Where you stand, or pick on the map</span></span></button></li></ul>`);
-  p.el.querySelectorAll('[data-id]').forEach(btn => btn.onclick = () => {
-    p.close();
-    const w = wells.find(x => x.id === btn.dataset.id);
-    setTimeout(() => (w ? go({ lat: w.lat, lon: w.lon, w }) : spotHere(where, go)), 60);
-  });
+/** The pump analysis for a place, always with an answer, and a line saying which bore and numbers it stands on. */
+export async function boreAnalysis(at) {
+  const d = await pumpInputs(at.w || {}, at.lat, at.lon), a = await analysisFor(d), { p } = a, own = !!d.guess;
+  const nums = `${Math.round(p.depthFt)} ft deep, pump at ${Math.round(p.pumpFt)} ft, ${p.hp} HP, water at ${Math.round(p.swlFt)} ft, ${p.powerHrs} h of power a day`;
+  const line = (own ? `Worked out for <b>${esc(at.w.code)}</b>: ${nums}.${d.guess.length ? ` Not in its record, so usual values are used for: ${d.guess.join(', ')}.` : ''}`
+    : `${at.w ? `The depth of <b>${esc(at.w.code)}</b> is not recorded` : '<b>No bore is recorded here</b>'}, so this is for a usual bore in this area: ${nums}.`)
+    + (a.none ? ' <b>The water stands at or below the pump.</b>' : '')
+    + (at.how === 'bore' ? ' For another bore, tap it on the map and use the buttons there.' : at.how ? ' For another place, move the map there and open this again.' : '');
+  return { ...a, d: { ...d, swlFt: p.swlFt, refSwl: p.refSwl }, line };
 }
-export const flowFrom = () => boreOrSpot('Water flow map for…', 'Water flow map – where?', ({ lat, lon, w }) => openFlowMap(lat, lon, { title: w ? w.code : 'This spot', onClose: () => (w ? showWell(w.id) : boreHome()) }));
-export const pumpFrom = () => boreOrSpot('Pump analysis for…', 'Pump analysis for a new bore – where?', ({ lat, lon, w }) => openPump(w || {}, lat, lon));
+
+const SPOT = { bore: w => w.status !== 'recharge', near: 80 }, MOTOR = { bore: inUse };
+export async function depthHere() {
+  const at = await placeNow(SPOT);
+  openProfile(at.lat, at.lon, await profileOpts(at.lat, at.lon, at.w?.id, `Water depth ${at.w ? `at ${at.label}` : at.how === 'gps' ? at.label : `at ${at.label}`}`));
+}
+export async function flowFrom() {
+  const at = await placeNow(SPOT);
+  openFlowMap(at.lat, at.lon, { title: at.w ? at.label : at.how === 'gps' ? 'Where you are' : 'This spot', onClose: () => (at.w ? showWell(at.w.id) : boreHome()) });
+}
+export async function pumpFrom() { const at = await placeNow(MOTOR); openPump(at.w || {}, at.lat, at.lon); }
+export const waterTodayFrom = async () => openWaterToday(await placeNow(MOTOR));
+export const lowWaterFrom = async () => openLowWater(await placeNow(MOTOR));
+export const sizingFrom = async () => openSizing(await placeNow(MOTOR));
 /** Usual bore depth around a point: the median of records within 5 km, else 600 ft. */
 export const typicalDepth = (lat, lon) => median(wells.filter(x => x.depthFt && !['candidate', 'recharge'].includes(x.status) && haversine([lat, lon], [x.lat, x.lon]) <= 5000).map(x => x.depthFt)) || null;
 export function costHere() {
@@ -482,7 +504,9 @@ export async function showWell(id, { fly = false } = {}) {
       <button class="btn" style="width:100%" data-a="reading">${icon('chart')} Add reading</button>
       <div class="section-title">Pump analysis</div>
       <div id="pumpSum"><p class="hint">Calculating…</p></div>
-      <button class="btn water" style="width:100%" data-a="pcalc">${icon('chart')} Full analysis – change water level or HP</button>
+      <button class="btn water" style="width:100%" data-a="pcalc">${icon('chart')} Full pump analysis</button>
+      ${inUse(w) ? `<div class="row" style="margin-top:8px"><button class="btn" data-a="today">${icon('rain')} Water today</button><button class="btn" data-a="low">${icon('drop')} Low-water warning</button></div>
+      <button class="btn" style="width:100%;margin-top:8px" data-a="size">${icon('bolt')} Pipe, cable & solar</button>` : ''}
       ${pumpTestsHtml(w)}`}
     ${cand ? `<div class="section-title">Drilling</div>
       <div class="row"><button class="btn" data-a="cost">${icon('chart')} Drilling cost</button><button class="btn" data-a="dlog">${icon('edit')} Start drilling log</button></div>`
@@ -529,6 +553,10 @@ export async function showWell(id, { fly = false } = {}) {
   b.querySelector('[data-a="cost"]')?.addEventListener('click', () => { const d = typicalDepth(w.lat, w.lon); openDrillCost({ depthFt: d || 600, title: w.code, note: d ? `Depth starts from your recorded bores nearby (${Math.round(d)} ft).` : '' }); });
   const afterTest = async w2 => { await reload(); showWell(w2.id); };
   b.querySelector('[data-a="pcalc"]').onclick = () => openPump(w, w.lat, w.lon, cand ? null : () => openPumpTest(w, { onSaved: afterTest }));
+  const here = { lat: w.lat, lon: w.lon, w, label: w.code };
+  b.querySelector('[data-a="today"]')?.addEventListener('click', () => openWaterToday(here));
+  b.querySelector('[data-a="low"]')?.addEventListener('click', () => openLowWater(here));
+  b.querySelector('[data-a="size"]')?.addEventListener('click', () => openSizing(here));
   const sumBox = b.querySelector('#pumpSum');
   if (sumBox) (w.status === 'recharge' ? Promise.resolve('<p class="hint">This is a recharge bore.</p>')
     : w.status === 'drilling' ? Promise.resolve('<p class="hint">Ready once the drilling log is finished.</p>')
@@ -663,10 +691,8 @@ async function startGuide(w) {
 
 /* ---------- New site check ---------- */
 export async function checkSite() {
-  settings = await getSettings();
-  const pos = await getPosition('Check a new borewell site');
-  if (!pos) return boreHome();
-  runSiteCheck(pos.lat, pos.lon, { acc: pos.acc, pos });
+  const at = await placeNow();
+  runSiteCheck(at.lat, at.lon, { acc: at.acc, pos: { lat: at.lat, lon: at.lon, acc: at.acc ?? null, method: at.how === 'gps' ? 'gps' : 'map' } });
 }
 
 function localStats(lat, lon, excludeId) {
@@ -759,6 +785,7 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
     <div class="card" style="border-left:6px solid ${col}"><div class="small muted">Indicative rating</div><div class="big-num" style="color:${col}">${r.level}</div>
       <ul style="margin:6px 0 0;padding-left:0;list-style:none;font-size:14.5px;line-height:1.5">${r.reasons.map(([s, t]) => `<li><b style="color:${s === '+' ? '#1d8f4e' : s === '–' ? '#d32f2f' : '#a15c00'};display:inline-block;width:16px">${s}</b>${esc(t)}</li>`).join('')}</ul></div>
     <div class="row"><button class="btn water" data-a="save">${icon('save')} ${existing ? 'Update site' : 'Save as candidate'}</button><button class="btn" data-a="gwp">${icon('layers')} Groundwater map</button></div>
+    ${existing || onBack ? '' : `<button class="btn" style="width:100%;margin-top:8px" data-a="exact">${icon('gps')} Check the exact spot where I stand</button><p class="small muted" style="margin:6px 0 0">This is for the purple mark on the map. For another place, move the map there and tap Check site again.</p>`}
     <div class="section-title">Water depth here</div>
     ${gw ? `${gwSummaryHtml(gw)}<div class="gw-profile">${profileSvg(gw, bores)}</div>
       <button class="btn" style="width:100%" data-a="depth">${icon('drop')} Full depth profile & wells used</button>`
@@ -782,6 +809,7 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
   const cleanup = () => { group.removeLayer(circle); if (candMarker) { map.removeLayer(candMarker); candMarker = null; } };
   b.querySelector('[data-a="close"]').onclick = () => { cleanup(); onBack ? onBack() : existing ? showWell(existing.id) : boreHome(); };
   b.querySelector('[data-a="gwp"]').onclick = () => enableOverlay('gwp', true);
+  b.querySelector('[data-a="exact"]')?.addEventListener('click', async () => { cleanup(); const p = await captureGps('Check this spot'); if (p) runSiteCheck(p.lat, p.lon, { acc: p.acc, pos: p }); else boreHome(); });
   b.querySelector('[data-a="depth"]')?.addEventListener('click', async () => openProfile(lat, lon, { ...(await profileOpts(lat, lon, null, 'Water depth at this site')), bores }));
   b.querySelector('[data-a="flow"]').onclick = () => { cleanup(); openFlowMap(lat, lon, { title: 'This site', onClose: () => runSiteCheck(lat, lon, { acc, pos, existing, onBack }) }); };
   b.querySelector('[data-a="pcalc"]').onclick = () => openPump(existing || { site }, lat, lon);

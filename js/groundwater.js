@@ -591,7 +591,7 @@ function depthTable(e, recs) {
 }
 
 /** Typical level in each calendar month over the last 3 years, blended like the estimate. */
-function monthly(x, lastM) {
+export function monthlyTypical(x, lastM) {
   const per = x.picks.map(p => {
     const by = Array.from({ length: 12 }, () => []);
     p.s.levels.forEach((v, i) => { const m = p.s.first + i; if (v != null && m > lastM - 36) by[m % 12].push(v); });
@@ -605,8 +605,8 @@ function monthly(x, lastM) {
 }
 
 function monthChart(e) {
-  const series = [{ name: e.layered ? 'Open wells' : 'Govt wells', c: '#2563eb', v: monthly(e, e.lastM) }];
-  if (e.deep) series.push({ name: 'Govt borewells', c: '#7c3aed', v: monthly(e.deep, e.lastM) });
+  const series = [{ name: e.layered ? 'Open wells' : 'Govt wells', c: '#2563eb', v: monthlyTypical(e, e.lastM) }];
+  if (e.deep) series.push({ name: 'Govt borewells', c: '#7c3aed', v: monthlyTypical(e.deep, e.lastM) });
   const all = series.flatMap(s => s.v).filter(v => v != null);
   if (all.length < 6) return '';
   const W = 360, H = 208, l = 40, r = 10, t = 24, b = 26;

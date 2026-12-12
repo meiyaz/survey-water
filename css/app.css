@@ -431,3 +431,12 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; mar
 .bs-r b { flex: 0 0 12px; color: #a15c00; }
 .bs-r b.g { color: #1d8f4e; }
 .bs-r b.r { color: #d32f2f; }
+
+/* Calculated water tools */
+.wt-v { padding: 12px; margin: 6px 0 10px; }
+.wt-v > b { display: block; font-size: 19px; margin-bottom: 2px; }
+.wt-ok { color: #15803d; font-weight: 600; }
+.pc-grid td { font-variant-numeric: tabular-nums; }
+.pc-grid .sz-on th, .pc-grid .sz-on td { background: #e0f2fe; font-weight: 700; }
+.panel-head h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tools-pop .menu-list button { padding-top: 7px; padding-bottom: 7px; min-height: 0; }

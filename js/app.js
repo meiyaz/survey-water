@@ -8,7 +8,7 @@ import { initTools } from './tools.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 let mode = 'land';
 
 async function setMode(m, { initial = false } = {}) {
@@ -138,13 +138,14 @@ function openAbout() {
     title: 'About LandWell',
     body: `<p><b>LandWell ${VERSION}</b> – two tools in one app:</p>
       <p><b>Land</b>: tap the map or use GPS to see the Tamil Nadu survey number, subdivision, ULPIN and extent; search by district / taluk / village / survey number; FMB-style sketch with side lengths.</p>
-      <p><b>Borewell</b>: mark borewells by averaged GPS, keep depth / yield / water-level history and photos, walk back to a buried bore with the compass guide, and screen new drilling points. <b>Tools</b> finds the best spot in a field, works out the drilling cost, logs the drilling day and analyses the pump.</p>
+      <p><b>Borewell</b>: mark borewells by averaged GPS, keep depth / yield / water-level history and photos, walk back to a buried bore with the compass guide, and screen new drilling points. <b>Tools</b> tells whether to water today, warns of low water, analyses the pump, sizes pipe, cable and solar, finds the best spot in a field, works out the drilling cost and logs the drilling day.</p>
       <div class="section-title">Data sources</div>
       <ul style="padding-left:18px;line-height:1.5">
         <li>Cadastral parcels, villages, geomorphology, soil, slope, elevation, drainage, water bodies – <b>TNGIS</b>, Government of Tamil Nadu (public map services).</li>
         <li>Ground height – SRTM (NASA), via AWS Terrain Tiles.</li>
         <li>Ground Water Prospects – <b>NRSC / ISRO Bhuvan</b>.</li>
         <li>Water levels in government observation wells – <b>Tamil Nadu Surface Water & Ground Water Department</b>, published on the National Water Data Portal (NWDP, non-commercial licence). Bundled with the app; refreshed when the app is updated.</li>
+        <li>Rain, forecast and crop water use – <b>Open-Meteo</b> (CC BY 4.0). Sunshine – <b>NASA POWER</b>. They are sent your position rounded to about 1 km, and nothing else. Crop factors – FAO-56. Solar pump output – MNRE / SECI specification.</li>
         <li>Satellite imagery – Esri World Imagery. Streets – © OpenStreetMap contributors. Place search – Nominatim.</li>
       </ul>
       <p class="note warn">Parcel boundaries and areas are from digitised maps and are not a legal survey. FMB sketches drawn here are not official documents. Groundwater indicators are screening aids only – consult a hydrogeologist and get a resistivity survey before drilling.</p>

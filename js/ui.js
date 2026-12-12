@@ -30,6 +30,8 @@ export const ICONS = {
   install: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7v7M9 11l3 3 3-3"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4V8Z"/><circle cx="12" cy="13" r="3.5"/>',
   drop: '<path d="M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9Z"/>',
+  rain: '<path d="M7 15a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 8.5a3.3 3.3 0 0 1 .5 6.5H7Z"/><path d="M8 18l-1 3M12.5 18l-1 3M17 18l-1 3"/>',
+  bolt: '<path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z"/>',
   tools: '<path d="M14.5 6.5a4 4 0 0 1 5-3.9L17 5l2 2 2.4-2.5a4 4 0 0 1-5.3 5L8 17.6A2.1 2.1 0 0 1 5 14.7l8.1-8.1"/><path d="m4 4 6 6M14 14l6 6"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
   site: '<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z"/><path d="M4 21h16"/>',
@@ -193,6 +195,21 @@ export function panel({ title, body = '', foot = '', onClose } = {}) {
   $('[data-act="close"]', el).onclick = () => layer.close();
   pushLayer(layer);
   return layer;
+}
+
+/** A full-screen analysis: opens at once, then `fill(body)` works it out and writes it. Nothing is asked. */
+export function resultPanel(title, fill) {
+  const pn = panel({ title });
+  const go = () => {
+    pn.body.innerHTML = '<div class="loading"><span class="spinner"></span> Working it out…</div>';
+    fill(pn.body).catch(err => {
+      console.error(err);
+      pn.body.innerHTML = `<p class="note warn">Could not work this out just now: ${esc(err.message)}</p><button class="btn" style="width:100%" data-a="again">Try again</button>`;
+      $('[data-a="again"]', pn.body).onclick = go;
+    });
+  };
+  go();
+  return pn;
 }
 
 /** Small popover over the map. */

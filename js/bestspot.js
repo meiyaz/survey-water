@@ -6,12 +6,12 @@
 // plainly when a field scores the same everywhere. It narrows down where to survey; it cannot see a crack.
 import { map, fitBounds, drawArea } from './map.js';
 import { demSampler, blur, fillHollows, route } from './flowmap.js';
-import { wfs, LYR, landformAt, prospectFromLandform } from './sources.js';
+import { wfs, LYR, landformAt, prospectFromLandform, parcelAt } from './sources.js';
 import { sheet, popover, toast, esc, icon, backLayer, $, $$ } from './ui.js';
 import { db, uid, getSettings } from './db.js';
 import { haversine, fmtDist, fmtLatLon, makeLocal, pointInRing, distPointSeg, polygonsOf, measurePolygon, areaUnits, distanceToGeometry, n2 } from './geo.js';
 import { sfNo } from './land.js';
-import { getWells, reload, nextCode, runSiteCheck, boreHome, showWell } from './bore.js';
+import { getWells, reload, nextCode, runSiteCheck, boreHome, showWell, placeNow } from './bore.js';
 
 const CELL = 50, MARGIN = 2000; // terrain grid (m), and how far beyond the field it reaches, to see what drains in
 const WET = 20; // m: closer than this to a mapped stream or tank counts as in it (the lines are only good to tens of metres)
@@ -19,10 +19,24 @@ const RAMP = ['#0e3d7e', '#1b64be', '#338ced', '#84b9f3', '#e0efff'];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /* ---------- Choosing the field ---------- */
+const savedLands = async () => (await db.all('parcels')).filter(r => polygonsOf(r.geometry).length).sort((a, b) => b.savedAt - a.savedAt);
+/** With no field given, finds it: a saved land here, else the survey parcel here, else 100 m × 100 m around the place. */
 export async function openBestSpot(geometry, name) {
   if (geometry) return run(geometry, name);
-  const lands = (await db.all('parcels')).filter(r => polygonsOf(r.geometry).length).sort((a, b) => b.savedAt - a.savedAt).slice(0, 6);
-  const p = popover(`<h3>Best spot in my land</h3><p class="small muted" style="margin-top:0">Which field?</p><ul class="menu-list">
+  const at = await placeNow(), P = [at.lat, at.lon], far = at.how !== 'map';
+  const holds = g => polygonsOf(g).some(([o, ...h]) => pointInRing([at.lon, at.lat], o) && !h.some(x => pointInRing([at.lon, at.lat], x)));
+  const own = (await savedLands()).map(r => ({ r, d: holds(r.geometry) ? 0 : distanceToGeometry(P, r.geometry) })).sort((a, b) => a.d - b.d)[0];
+  if (own && (own.d < 100 || (far && map.getZoom() < 14))) return run(own.r.geometry, landName(own.r));
+  sheet.show('<div class="sh-head"><h2>Best spot</h2></div><div class="loading"><span class="spinner"></span> Finding the field here…</div>', 'peek');
+  const f = await Promise.race([parcelAt(at.lat, at.lon).catch(() => null), new Promise(r => { setTimeout(r, 12000, null); })]);
+  const area = f && polygonsOf(f.geometry).length ? measurePolygon(f.geometry).area : 0;
+  if (area > 200 && area < 4e5) return run(f.geometry, `S.F. ${sfNo(f.properties)}`);
+  const loc = makeLocal(at.lat, at.lon), ring = [[-50, -50], [50, -50], [50, 50], [-50, 50], [-50, -50]].map(([x, y]) => loc.inv(x, y));
+  run({ type: 'Polygon', coordinates: [ring] }, 'The land around this spot');
+}
+async function otherField() {
+  const lands = (await savedLands()).slice(0, 6);
+  const p = popover(`<h3>Another field</h3><ul class="menu-list">
     ${lands.map(r => `<li><button data-id="${r.id}">${icon('parcel')}<span><b>${esc(landName(r))}</b><br><span class="small muted">${n2(areaUnits(measurePolygon(r.geometry).area).acres)} acres · saved land</span></span></button></li>`).join('')}
     <li><button data-id="">${icon('edit')}<span><b>Draw the field on the map</b><br><span class="small muted">Tap its corners on the satellite image</span></span></button></li></ul>
     ${lands.length ? '' : '<p class="small muted">Tip: in Land mode, tap your land and Save it; then it shows up here with its exact boundary.</p>'}`);
@@ -186,6 +200,7 @@ function showResult(a) {
       ${a.spots.map((p, i) => `<div class="card bs-spot" data-spot="${i}"><div class="bs-h"><span class="bs-n">${i + 1}</span><b>${i ? `Spot ${i + 1}` : 'Best spot'}</b><span class="small muted mono">${fmtLatLon(p.lat, p.lon, 6)}</span></div>
         <ul class="bs-r">${reasons(p, a).map(([s, t]) => `<li><b class="${s === '+' ? 'g' : s === '–' ? 'r' : ''}">${s}</b>${esc(t)}</li>`).join('')}</ul>
         <div class="row"><button class="btn small" data-check="${i}">${icon('site')} Full site check</button><button class="btn small" data-save="${i}">${icon('save')} Save & walk there</button></div></div>`).join('')}
+      <button class="btn" style="width:100%;margin-bottom:8px" data-a="other">${icon('parcel')} Another field</button>
       <button class="btn water" style="width:100%" data-a="all">${icon('save')} Save all ${a.spots.length} as candidate sites</button>
       <p class="note warn">This compares places using coarse public maps (ground height ~30 m, landform 1:50,000) and your own records. It cannot see cracks underground. Get a resistivity survey done at these spots before drilling.</p>
     </div>`, 'half');
@@ -204,5 +219,6 @@ function showResult(a) {
   body.querySelector('[data-a="close"]').onclick = () => { clear(); boreHome(); };
   body.querySelectorAll('[data-check]').forEach(b => { b.onclick = () => { const p = a.spots[+b.dataset.check]; clear(); runSiteCheck(p.lat, p.lon, { pos: { lat: p.lat, lon: p.lon, acc: null, method: 'map' }, onBack: () => showResult(a) }); }; });
   body.querySelectorAll('[data-save]').forEach(b => { b.onclick = async () => { const i = +b.dataset.save, rec = await saveSpot(a.spots[i], i); toast(`${rec.code} saved – tap Find it to walk there`, 4500); showWell(rec.id, { fly: true }); }; });
+  body.querySelector('[data-a="other"]').onclick = otherField;
   body.querySelector('[data-a="all"]').onclick = async () => { for (let i = 0; i < a.spots.length; i++) await saveSpot(a.spots[i], i); toast(`${a.spots.length} candidate sites saved`, 4000); clear(); boreHome('half'); };
 }

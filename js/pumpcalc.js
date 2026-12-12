@@ -1,7 +1,8 @@
 // Pump analysis, worked out from the water level and the motor's HP – no readings needed. It shows which
 // cracks keep feeding the bore and which the motor pulls dry (season by season), how long the motor runs, the
 // water a day, the land that waters and which motor size suits the bore. The other numbers (depth, pump
-// depth, yield) come from the borewell record, a pump test, or for a planned bore from nearby records.
+// depth, yield) come from the borewell record, a pump test, or for a planned bore from nearby records. The result
+// shows first; every number can still be changed in a closed section at the end.
 //
 // The model, minute by minute over a day: the motor lifts water at a rate set by its power and the lift
 // (P = ρ·g·Q·H / efficiency). The cracks feed the bore faster the further the level is drawn down: in
@@ -63,13 +64,12 @@ export function simulate(p) {
     if (!power) on = false;
     else if (!on && t >= offUntil && lvl < stop - 1) on = true; // starts, or restarts after a dry-run stop
     if (t === powerMin) offLvl = lvl;
-    let q = 0;
     for (let k = 0; k < 6; k++) {
-      q = on ? pumpLph(p.hp, lvl, p.eff) : 0;
+      const q = on ? pumpLph(p.hp, lvl, p.eff) : 0;
+      if (on) { runMin += 1 / 6; water += q / 360; } // a motor that stops within the minute counts only the seconds it ran
       lvl = Math.max(swl, lvl + (q - inflow(lvl - swl)) / 360 / perFt);
       if (on && lvl >= stop) break;
     }
-    if (on) { runMin++; water += q / 60; }
     if (power) {
       lowest = Math.max(lowest, lvl);
       cracks.forEach((ft, i) => { if (exposed[i] == null && ft > swl && lvl >= ft) exposed[i] = t + 1; });
@@ -202,8 +202,20 @@ function startValues(d, saved) {
   const depthFt = d.depthFt || 600;
   return {
     depthFt, swlFt: d.swlFt ?? 150, pumpFt: d.pumpFt || Math.max(50, depthFt - 40), hp: d.hp || 5, yieldLph: d.yieldLph || inchToLph(1),
-    diaIn: d.diaIn || 6.5, powerHrs: 12, eff: 40, restartMin: 30, crop: 'banana', method: 'drip', ...(saved || {}),
+    diaIn: d.diaIn || 6.5, powerHrs: 12, eff: 40, restartMin: 30, ...(saved || {}),
   };
+}
+
+/**
+ * The same, but always with an answer: with no water level known it takes 150 ft, and when the water stands at or
+ * below the pump it returns a day with no water (`none`).
+ */
+export async function analysisFor(d) {
+  const a = await quickAnalysis({ ...d, swlFt: d.swlFt ?? 150 });
+  if (a) return a;
+  const v = startValues(d, (await getSettings()).pumpCalc), strikes = sortStrikes(d).filter(s => s.ft <= v.depthFt);
+  const p = { ...v, eff: v.eff / 100, refSwl: d.refSwl ?? v.swlFt, spec: d.spec || null, specSwl: d.specSwl, strikes };
+  return { p, none: true, main: null, list: strikes.map(s => ({ ...s, state: s.ft <= p.swlFt ? 'dry' : 'feed' })), sim: { water: 0, runMin: 0, firstStop: null, settle: null, lowest: p.swlFt, startLph: pumpLph(p.hp, p.swlFt, p.eff) } };
 }
 
 /** The analysis for a bore's starting values without opening the panel: {p, sim, main, list}, or null if it cannot run. */
@@ -243,34 +255,32 @@ export async function openPumpCalc(title, d) {
   const pn = panel({
     title: `Pump analysis${title ? ` · ${title}` : ''}`,
     body: `
-      <p class="small" style="margin-top:4px">Worked out from the <b>water level</b> and the <b>motor's HP</b> – no readings needed: how much the motor lifts from that depth, against what the cracks give.${d.note ? ` <span class="muted">${esc(d.note)}</span>` : ''}</p>
+      <p class="small" style="margin-top:4px">Worked out for <b id="pcFor"></b>: how much the motor lifts, against what the cracks give.${d.note ? ` <span class="muted">${esc(d.note)}</span>` : ''}</p>
+      <div id="pcOut"></div>
+      <div id="pcRest">
+        <div class="section-title">Which cracks give the water</div>
+        <div id="pcCracks"></div>
+        <div class="section-title">Land it waters</div>
+        <div id="pcIrr"></div>
+        <div class="section-title">Which motor size</div>
+        <div id="pcHpOut"></div>
+      </div>
+      <details class="note pc-more"><summary><b>Try another HP, water level or bore detail</b> (optional) · <span id="pcAuto"></span></summary>
       <div class="pc-key">
         <label class="field"><span>Water level at rest (ft)</span><input id="pcSwl" type="number" inputmode="decimal" value="${Math.round(v.swlFt)}"></label>
         ${d.swlChoices?.length ? chips('swl', d.swlChoices.map(c => [Math.round(c.ft), `${c.label} ${Math.round(c.ft)}`]), Math.round(v.swlFt)) : ''}
         <label class="field"><span>Motor (HP)</span><input id="pcHp" type="number" inputmode="decimal" value="${v.hp}"></label>
         ${chips('hp', HP_CHOICES.map(h => [h, `${h}`]), v.hp)}
       </div>
-      <details class="note pc-more"><summary>Bore details (filled in for you) · <span id="pcAuto"></span></summary>
         <div class="grid2" style="margin-top:8px">${num('pcDepth', 'Bore depth (ft)', v.depthFt)}${num('pcPump', 'Pump set at (ft)', v.pumpFt)}</div>
         <label class="field"><span>Bore yield – what the cracks give (as the driller measured it)</span><div class="inline"><input id="pcYield" type="number" inputmode="decimal" value="${+lphToInch(v.yieldLph).toFixed(2)}"><select id="pcYU" class="unit"><option value="inch">inch</option><option value="lph">L/hr</option></select></div></label>
         ${d.spec ? `<label class="check"><input type="checkbox" id="pcSpec" checked> Use my measured pump test (${d.spec.toFixed(1)} L/hr for each foot the level falls)</label>` : ''}
         <div class="grid2">${num('pcPower', 'Power hours a day', v.powerHrs)}<label class="field"><span>Bore diameter (inch)</span><select id="pcDia">${[4.5, 5, 6, 6.5, 7, 8, 10].map(x => `<option ${x === +v.diaIn ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
         <div class="grid2">${num('pcEff', 'Pump efficiency (%)', v.eff)}${num('pcRestart', 'Dry-run restart after (min)', v.restartMin)}</div>
         <p class="small muted">Efficiency: how much of the motor's power ends up lifting water – about 35–45% for a farm submersible; lower when old or worn.</p>
+        ${d.onManual ? `<button class="btn ghost" style="width:100%" data-a="manual">${icon('chart')} Check with real readings</button>` : ''}
       </details>
-      <div id="pcOut"></div>
-      <div class="section-title">Which cracks give the water</div>
-      <div id="pcCracks"></div>
-      <div class="section-title">Irrigation</div>
-      <div class="grid2">
-        <label class="field"><span>Crop</span><select id="pcCrop">${Object.entries(CROPS).map(([k, [lab]]) => `<option value="${k}" ${k === v.crop ? 'selected' : ''}>${lab}</option>`).join('')}</select></label>
-        <label class="field"><span>Watering</span><select id="pcMethod">${Object.entries(METHODS).map(([k, [lab]]) => `<option value="${k}" ${k === v.method ? 'selected' : ''}>${lab}</option>`).join('')}</select></label>
-      </div>
-      <div id="pcIrr"></div>
-      <div class="section-title">Which motor size</div>
-      <div id="pcHpOut"></div>
-      <p class="small muted">A calculated guide, not a measurement. Assumes: yield in inches measured over a V-notch (1 inch ≈ 600 L/hr, 2 inch ≈ 3,400 L/hr); the cracks give the full yield only when the level is drawn down near the bottom, and less when the water level is deeper; the bore and the cracks right around it hold twice the bore's own volume; the dry-run switch stops the motor when water reaches the pump.</p>
-      ${d.onManual ? `<button class="btn ghost" style="width:100%" data-a="manual">${icon('chart')} Optional: check with real readings</button>` : ''}`,
+      <p class="small muted">A calculated guide, not a measurement. Assumes: yield in inches measured over a V-notch (1 inch ≈ 600 L/hr, 2 inch ≈ 3,400 L/hr); the cracks give the full yield only when the level is drawn down near the bottom, and less when the water level is deeper; the bore and the cracks right around it hold twice the bore's own volume; the dry-run switch stops the motor when water reaches the pump.</p>`,
     foot: '<button class="btn water" data-a="close" style="flex:1">Done</button>',
   });
   const el = pn.el;
@@ -285,7 +295,7 @@ export async function openPumpCalc(title, d) {
       yieldLph: unitV === 'inch' ? inchToLph(y) : y, hp: Math.max(0.5, g('#pcHp') ?? v.hp), powerHrs: Math.min(24, Math.max(0, g('#pcPower') ?? 12)),
       diaIn: +$('#pcDia', el).value, eff: Math.min(0.8, Math.max(0.1, (g('#pcEff') ?? 40) / 100)), restartMin: Math.max(1, g('#pcRestart') ?? 30),
       refSwl: d.refSwl ?? v.swlFt, spec: $('#pcSpec', el)?.checked ? d.spec : null, specSwl: d.specSwl,
-      strikes: sortStrikes(d).filter(s => s.ft <= Math.max(20, g('#pcDepth') ?? v.depthFt)), crop: $('#pcCrop', el).value, method: $('#pcMethod', el).value,
+      strikes: sortStrikes(d).filter(s => s.ft <= Math.max(20, g('#pcDepth') ?? v.depthFt)),
     };
   };
 
@@ -293,8 +303,10 @@ export async function openPumpCalc(title, d) {
     const p = read();
     const yIn = lphToInch(p.yieldLph);
     $('#pcAuto', el).textContent = `${Math.round(p.depthFt)} ft deep, pump at ${Math.round(p.pumpFt)} ft, yield ${p.spec ? 'from pump test' : `${yIn.toFixed(yIn < 1 ? 2 : 1)} inch`}, ${p.powerHrs} h power`;
-    const bad = p.pumpFt <= p.swlFt + 5 ? 'The pump must be set below the water level at rest.' : p.pumpFt > p.depthFt ? 'The pump cannot be set deeper than the bore.' : '';
-    if (bad) { for (const id of ['#pcCracks', '#pcIrr', '#pcHpOut']) $(id, el).innerHTML = ''; $('#pcOut', el).innerHTML = `<div class="pt-f warn">${bad}</div>`; return; }
+    $('#pcFor', el).textContent = `${p.hp} HP with water at ${Math.round(p.swlFt)} ft`;
+    const bad = p.pumpFt <= p.swlFt + 5 ? `Water stands at ${Math.round(p.swlFt)} ft and the pump is at ${Math.round(p.pumpFt)} ft, so the motor gets no water. ${p.depthFt > p.swlFt + 45 ? `Lowering the pump toward ${Math.round(p.depthFt - 40)} ft would reach it.` : 'The bore is too shallow for this water level.'}` : p.pumpFt > p.depthFt ? 'The pump cannot be set deeper than the bore.' : '';
+    $('#pcRest', el).hidden = !!bad;
+    if (bad) { $('#pcOut', el).innerHTML = `<div class="pt-f warn">${bad}</div>`; return; }
     const sim = simulate(p), cs = crackStates(p, sim);
     const runs = sim.firstStop ? `<b>${hm(sim.firstStop)}</b><small>non-stop, then a dry-run stop</small>` : `<b>All ${p.powerHrs} h</b><small>runs non-stop</small>`;
     const lines = [];
@@ -321,11 +333,11 @@ export async function openPumpCalc(title, d) {
     const seasons = (d.swlChoices || []).filter(c => c.ft + 5 < p.pumpFt).map(c => ({ label: c.label, swl: c.ft, sim: simulate({ ...p, swlFt: c.ft }) }));
     $('#pcCracks', el).innerHTML = cracksHtml(p, sim, cs, seasons, d.fromNear);
     // Irrigation
-    const [cropName, need] = CROPS[p.crop], [methName, eff] = METHODS[p.method];
-    const acres = (sim.water * eff) / (need * 4047), best = (sim.water * 0.9) / (need * 4047) || 1;
-    $('#pcIrr', el).innerHTML = `<div class="pc-irr"><b>${acres >= 1 ? `${acres.toFixed(1)} acres` : `${Math.round(acres * 100)} cents`}</b> of ${esc(cropName.toLowerCase())} with ${esc(methName.toLowerCase())}, every day in the hottest weeks</div>
-      <div class="small muted">${esc(cropName)} needs about ${need} mm of water a day at its peak; ${esc(methName.toLowerCase())} puts about ${Math.round(eff * 100)}% of the water to use. 1 mm on 1 acre = 4,047 L. In cooler months the same water covers more land.</div>
-      <div class="pc-bars">${Object.entries(METHODS).map(([k, [lab, e]]) => { const a = (sim.water * e) / (need * 4047); return `<div class="pc-bar"><span>${esc(lab)}</span><i style="width:${Math.min(100, (a / best) * 100).toFixed(0)}%" class="${k === p.method ? 'on' : ''}"></i><b>${a >= 1 ? `${a.toFixed(1)} ac` : `${Math.round(a * 100)} cents`}</b></div>`; }).join('')}</div>`;
+    const land = (need, e) => { const a = (sim.water * e) / (need * 4047); return a >= 10 ? `${Math.round(a)} ac` : a >= 1 ? `${a.toFixed(1)} ac` : `${Math.round(a * 100)} cents`; };
+    $('#pcIrr', el).innerHTML = `<p class="pc-line">What ${n0(sim.water / 1000)}k L a day can water every day in the hottest weeks:</p>
+      <div class="pc-gridwrap"><table class="pc-grid"><thead><tr><th>Crop</th>${Object.values(METHODS).map(([lab]) => `<th>${esc(lab)}</th>`).join('')}</tr></thead>
+      <tbody>${Object.values(CROPS).map(([lab, need]) => `<tr><th>${esc(lab)}</th>${Object.values(METHODS).map(([, e]) => `<td>${land(need, e)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="small muted" style="margin-top:4px">Flood puts about half of the water to use, sprinklers 75% and drip 90%. In cooler months the same water covers more land.</p>`;
     // Motor sizes
     const list = [...new Set([...HP_CHOICES, p.hp])].sort((x, y) => x - y);
     const rows = list.map(hp => { const s = simulate({ ...p, hp }); return { hp, water: s.water, firstStop: s.firstStop }; });
@@ -334,7 +346,7 @@ export async function openPumpCalc(title, d) {
     const bestRow = steady || rows.find(x => x.water >= 0.95 * maxW), bestHp = bestRow.hp, mine = rows.find(x => x.hp === p.hp), kL = x => `<b>${n0(x.water / 1000)}k L</b>`;
     $('#pcHpOut', el).innerHTML = `<div class="gw-profile">${hpChart(rows, p.hp, bestHp)}</div>
       <p class="pc-line">${bestHp === p.hp ? `<b>${p.hp} HP is a good match</b> for this bore.` : bestHp < p.hp ? `<b>${bestHp} HP</b> suits this bore better: ${kL(bestRow)} a day against ${kL(mine)} with ${p.hp} HP${bestRow.firstStop ? '' : ', without running dry'}. The bore, not the motor, is the limit – a bigger motor only empties it faster and stops more often, which wears the motor.` : `A bigger motor (<b>${bestHp} HP</b>) would get more: ${kL(bestRow)} a day against ${kL(mine)}.`}</p>`;
-    saveSettings({ pumpCalc: { powerHrs: p.powerHrs, eff: Math.round(p.eff * 100), restartMin: p.restartMin, crop: p.crop, method: p.method } });
+    saveSettings({ pumpCalc: { powerHrs: p.powerHrs, eff: Math.round(p.eff * 100), restartMin: p.restartMin } });
   };
 
   el.addEventListener('input', e => { if (e.target.closest('input,select')) render(); });

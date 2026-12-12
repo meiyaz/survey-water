@@ -1,10 +1,17 @@
 // The Tools menu: every calculator and planner in one list, opened from the Land and Borewell home sheets.
+// The water tools ask nothing: each finds its own place (placeNow in bore.js) and opens on its result.
 import { popover, esc, icon, $$ } from './ui.js';
-import { checkSite, depthHere, flowFrom, pumpFrom, costHere } from './bore.js';
+import { checkSite, depthHere, flowFrom, pumpFrom, waterTodayFrom, lowWaterFrom, sizingFrom, costHere } from './bore.js';
 import { openBestSpot } from './bestspot.js';
 import { startDrillLog } from './drilllog.js';
 
 const tools = () => [
+  ['Run the motor', [
+    ['rain', 'Water today', 'Rain or motor? What each crop needs today', waterTodayFrom],
+    ['drop', 'Low-water warning', 'What the bore will give in the next 12 months', lowWaterFrom],
+    ['well', 'Pump analysis', 'Running hours, water a day, acres and motor size', pumpFrom],
+    ['bolt', 'Pipe, cable & solar', 'Right sizes for this bore and motor', sizingFrom],
+  ]],
   ['Find the place', [
     ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', () => openBestSpot()],
     ['target', 'Check one site', 'Rates a single point for a new bore', checkSite],
@@ -14,9 +21,6 @@ const tools = () => [
   ['Drill', [
     ['chart', 'Drilling cost', 'Cost at each depth, with your own rates', costHere],
     ['edit', 'Drilling-day log', 'Record rods, rock and water strikes at the rig', startDrillLog],
-  ]],
-  ['Run the motor', [
-    ['well', 'Pump analysis', 'Running hours, water a day, acres and motor size', pumpFrom],
   ]],
 ];
 
