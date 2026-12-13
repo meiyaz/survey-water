@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>LandWell – Survey &amp; Borewell Map</title>
-  <meta name="description" content="Find Tamil Nadu survey numbers and subdivisions on the map, draw FMB-style sketches, and map borewells with precise GPS.">
+  <title>LandWell – Groundwater for your land</title>
+  <meta name="description" content="Tap your land to see its groundwater field by field, the best borewell points, likely depth and cost. For Tamil Nadu.">
   <meta name="theme-color" content="#0f5132">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -16,7 +16,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous">
   <link rel="stylesheet" href="css/app.css">
 </head>
-<body data-mode="land">
+<body>
   <div id="map" aria-label="Map"></div>
 
   <header class="topbar">
@@ -27,6 +27,7 @@
     <button class="icon-btn round" id="menuBtn" aria-label="Menu" data-icon="menu"></button>
   </header>
 
+  <button id="gwKey" hidden aria-label="What the map colours mean"></button>
   <div id="crosshair" hidden aria-hidden="true"><span></span></div>
   <div id="modeBanner" hidden></div>
 
@@ -40,9 +41,10 @@
     <div class="sheet-body" id="sheetBody"></div>
   </section>
 
-  <nav class="tabbar" aria-label="Mode">
-    <button data-mode="land" class="active"><i data-icon="parcel"></i><span>Land</span></button>
-    <button data-mode="bore"><i data-icon="well"></i><span>Borewell</span></button>
+  <nav class="tabbar" aria-label="Main">
+    <button data-tab="map" class="active"><i data-icon="drop"></i><span>Map</span></button>
+    <button data-tab="places"><i data-icon="star"></i><span>My places</span></button>
+    <button data-tab="tools"><i data-icon="tools"></i><span>Tools</span></button>
   </nav>
 
   <div id="toast" role="status"></div>

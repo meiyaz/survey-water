@@ -1,7 +1,7 @@
 {
-  "name": "LandWell – Survey & Borewell Map",
+  "name": "LandWell – Groundwater for your land",
   "short_name": "LandWell",
-  "description": "Tamil Nadu survey number & FMB-style sketch finder, and precise GPS borewell mapping.",
+  "description": "Tap your land to see its groundwater field by field, the best borewell points, likely depth and cost. For Tamil Nadu.",
   "id": "./",
   "start_url": "./?source=pwa",
   "scope": "./",
@@ -17,7 +17,6 @@
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
-    { "name": "Land records", "short_name": "Land", "url": "./?mode=land", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Borewells", "short_name": "Borewell", "url": "./?mode=bore", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "My places", "short_name": "My places", "url": "./?mode=places", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

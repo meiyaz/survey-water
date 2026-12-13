@@ -5,6 +5,7 @@ import { sheet, popover, toast, esc, $, icon, banner, backLayer } from './ui.js'
 import { watch, geoErrorText, quality } from './gps.js';
 import { haversine, fmtDist, makeLocal, ringAreaXY, areaUnits, n2, n0 } from './geo.js';
 import { gwLayer, gwLegendHtml } from './groundwater.js';
+import { gwMapLayer, fieldLegend } from './gwmap.js';
 
 export let map;
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
@@ -51,26 +52,28 @@ const nregaLegend = () => `<div class="gw-zones">${NREGA_KINDS.map(k => `<div cl
   <p class="note">Only works done under the rural job scheme (MGNREGA) are mapped – most private borewells and wells are not. Zoom in (street level) to see the pins. To record one you find, tap <b>Add borewell</b> and pick the spot on the map.</p>`;
 
 export const OVERLAYS = {
-  gwlevels: { name: 'Govt water-level wells', desc: 'Depth to water in observation wells, TN SW&GW Dept', modes: ['bore'], def: { bore: true }, opacity: 1,
+  gwmap: { name: 'Groundwater map', desc: 'Chance of a good bore, field by field; zoomed out, water depth', on: true, opacity: 0.6,
+    legendHtml: fieldLegend, make: () => gwMapLayer() },
+  gwlevels: { name: 'Govt water-level wells', desc: 'Depth to water in observation wells, TN SW&GW Dept', on: true, opacity: 1,
     legendHtml: gwLegendHtml, make: () => gwLayer() },
-  cadastral: { name: 'Survey boundaries', desc: 'TNGIS cadastral (zoom in to see)', modes: ['land'], def: { land: true }, opacity: 1,
+  cadastral: { name: 'Survey boundaries', desc: 'TNGIS cadastral (zoom in to see)', on: true, opacity: 1,
     make: () => wms(TNGIS_WMS, LYR.parcel, { minZoom: 14, crossOrigin: true, attribution: 'Cadastral © TNGIS' }) },
-  villages: { name: 'Village boundaries', desc: 'TNGIS revenue villages', modes: ['land', 'bore'], def: {}, opacity: 0.8,
+  villages: { name: 'Village boundaries', desc: 'TNGIS revenue villages', opacity: 0.8,
     make: () => wms(TNGIS_WMS, LYR.village, { minZoom: 10, crossOrigin: true, attribution: 'TNGIS' }) },
-  gwp: { name: 'Groundwater prospects', desc: 'ISRO Bhuvan – probable depth & yield', modes: ['bore'], def: { bore: false }, opacity: 0.4, legend: GWP_LEGEND,
+  gwp: { name: 'ISRO groundwater prospects', desc: 'Bhuvan – probable depth & yield', opacity: 0.4, legend: GWP_LEGEND,
     make: () => wms(BHUVAN_WMS, LYR.gwp, { attribution: 'Ground water prospects © NRSC/ISRO Bhuvan' }) },
-  geomorph: { name: 'Hydro-geomorphology', desc: 'TNGIS landforms', modes: ['bore'], def: {}, opacity: 0.5,
+  geomorph: { name: 'Hydro-geomorphology', desc: 'TNGIS landforms', opacity: 0.5,
     legend: `${TNGIS_WMS}?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&LAYER=${LYR.geomorph}`,
     make: () => wms(TNGIS_WMS, LYR.geomorph, { crossOrigin: true, attribution: 'TNGIS' }) },
-  drainage: { name: 'Streams / drainage', desc: 'TNGIS drainage lines', modes: ['bore'], def: {}, opacity: 0.9,
+  drainage: { name: 'Streams / drainage', desc: 'TNGIS drainage lines', opacity: 0.9,
     make: () => wms(TNGIS_WMS, LYR.drainage, { minZoom: 11, crossOrigin: true, attribution: 'TNGIS' }) },
-  nrega: { name: 'Govt-scheme wells (MGNREGA)', desc: 'Open wells and borewell / well recharge works, Bhuvan · zoom in', modes: ['bore'], def: { bore: false }, opacity: 1,
+  nrega: { name: 'Govt-scheme wells (MGNREGA)', desc: 'Open wells and borewell / well recharge works, Bhuvan · zoom in', opacity: 1,
     legendHtml: nregaLegend, make: () => nregaLayer() },
-  water: { name: 'Tanks & water bodies', desc: 'TNGIS / WRD', modes: ['bore', 'land'], def: {}, opacity: 0.8,
+  water: { name: 'Tanks & water bodies', desc: 'TNGIS / WRD', opacity: 0.8,
     make: () => wms(TNGIS_WMS, LYR.waterbody, { minZoom: 10, crossOrigin: true, attribution: 'TNGIS' }) },
 };
 
-let baseLayer, baseKey, overlayLayers = {}, mode = 'land';
+let baseLayer, baseKey, overlayLayers = {};
 
 export async function initMap() {
   const s = await getSettings();
@@ -103,11 +106,11 @@ async function overlayPrefs() {
 }
 async function isOn(id) {
   const p = await overlayPrefs();
-  const k = `${mode}:${id}`;
-  return k in p ? p[k] : !!OVERLAYS[id].def[mode];
+  const k = `on:${id}`;
+  return k in p ? p[k] : !!OVERLAYS[id].on;
 }
-async function setOn(id, on) {
-  const p = { ...(await overlayPrefs()), [`${mode}:${id}`]: on };
+export async function setOverlay(id, on) {
+  const p = { ...(await overlayPrefs()), [`on:${id}`]: on };
   await saveSettings({ overlays: p });
   applyOverlay(id, on);
 }
@@ -126,18 +129,13 @@ function applyOverlay(id, on, opacity) {
   }
 }
 
-export async function setMapMode(m) {
-  mode = m;
-  for (const id of Object.keys(OVERLAYS)) {
-    const on = OVERLAYS[id].modes.includes(m) && (await isOn(id));
-    applyOverlay(id, on, await opacityOf(id));
-  }
+export async function showOverlays() {
+  for (const id of Object.keys(OVERLAYS)) applyOverlay(id, await isOn(id), await opacityOf(id));
 }
 
 export async function showLayersPanel() {
   const rows = [];
   for (const [id, o] of Object.entries(OVERLAYS)) {
-    if (!o.modes.includes(mode)) continue;
     const on = await isOn(id);
     const op = await opacityOf(id);
     rows.push(`<div class="layer-opt">
@@ -148,14 +146,14 @@ export async function showLayersPanel() {
   }
   const p = popover(`<h3>Map</h3>
     <div class="basemaps">${Object.entries(BASEMAPS).map(([k, b]) => `<button data-bm="${k}" class="${k === baseKey ? 'on' : ''}">${esc(b.name)}</button>`).join('')}</div>
-    <div class="section-title">Overlays · ${mode === 'land' ? 'Land' : 'Borewell'} mode</div>
+    <div class="section-title">Overlays</div>
     ${rows.join('')}
     <div id="legendBox"></div>`);
   p.el.querySelectorAll('[data-bm]').forEach(b => b.onclick = () => {
     setBasemap(b.dataset.bm);
     p.el.querySelectorAll('[data-bm]').forEach(x => x.classList.toggle('on', x === b));
   });
-  p.el.querySelectorAll('[data-ov]').forEach(c => c.onchange = () => setOn(c.dataset.ov, c.checked));
+  p.el.querySelectorAll('[data-ov]').forEach(c => c.onchange = () => setOverlay(c.dataset.ov, c.checked));
   p.el.querySelectorAll('[data-op]').forEach(r => r.oninput = async () => {
     const id = r.dataset.op, v = +r.value;
     overlayLayers[id]?.setOpacity(v);
@@ -168,15 +166,15 @@ export async function showLayersPanel() {
     $('#legendBox', p.el).innerHTML = `<div class="section-title">${esc(o.name)} legend</div>${o.legendHtml ? o.legendHtml() : `<img class="legend-img" src="${o.legend}" alt="Legend" loading="lazy">`}
       ${a.dataset.legend === 'gwp' ? '<p class="note">Colour = probable yield, hatch direction = probable well depth (&lt;30 m, 30–80 m, &gt;80 m). Mapped at 1:50,000 scale – use as a guide for the area, not for exact points.</p>' : ''}`;
     const chk = p.el.querySelector(`[data-ov="${a.dataset.legend}"]`);
-    if (chk && !chk.checked) { chk.checked = true; setOn(a.dataset.legend, true); }
+    if (chk && !chk.checked) { chk.checked = true; setOverlay(a.dataset.legend, true); }
   });
 }
 
-/** Turn an overlay on for the current mode, optionally showing its legend. */
+/** Turn an overlay on, optionally showing its legend. */
 export async function enableOverlay(id, showLegend = false) {
   const o = OVERLAYS[id];
   if (!o) return;
-  await setOn(id, true);
+  await setOverlay(id, true);
   if (showLegend && (o.legend || o.legendHtml)) {
     popover(`<h3>${esc(o.name)}</h3><p class="small muted" style="margin:0">${esc(o.desc)} · layer turned on</p>
       ${o.legendHtml ? o.legendHtml() : `<img class="legend-img" src="${o.legend}" alt="Legend">`}
@@ -186,7 +184,7 @@ export async function enableOverlay(id, showLegend = false) {
 
 /* ---------- Fit helpers (keep things visible above the sheet) ---------- */
 export function padding() {
-  return { paddingTopLeft: [24, 80], paddingBottomRight: [24, sheet.visible() + 24] };
+  return { paddingTopLeft: [24, $('#gwKey').hidden ? 80 : 150], paddingBottomRight: [24, sheet.visible() + 24] };
 }
 export function fitBounds(bounds, maxZoom = 19) {
   map.fitBounds(bounds, { ...padding(), maxZoom });

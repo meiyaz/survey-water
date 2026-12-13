@@ -1,5 +1,6 @@
-// Borewell mode: precise GPS marking, records, readings, photos, guide-to, new-site check.
+// Borewells: precise GPS marking, records, readings, photos, guide-to, new-site check.
 // Borewells are located purely by coordinates (no survey-number linkage).
+import { openCompare, boreGroup, boreGroups } from './compare.js';
 import { map, fitBounds, flyTo, getLastFix, nextFix, pickOnMap, enableOverlay, isMeasuring } from './map.js';
 import { siteContext, prospectFromLandform } from './sources.js';
 import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg, openProfile, fmtDepth as gwDepth, trendText } from './groundwater.js';
@@ -9,7 +10,10 @@ import { openFlowMap } from './flowmap.js';
 import { openPumpCalc, quickAnalysis, analysisFor, summaryHtml as pumpSummaryHtml, inchToLph, hpFor } from './pumpcalc.js';
 import { openDrillLog, readLog, stripSvg } from './drilllog.js';
 import { openDrillCost } from './drillcost.js';
-import { openTools } from './tools.js';
+import { landResume, landsHtml, bindLands } from './land.js';
+import { clueTile, tileOf, clueReasons } from './clues.js';
+import { startWalk } from './walk.js';
+import { setTab } from './app.js';
 import { openWaterToday } from './watertoday.js';
 import { openLowWater } from './lowwater.js';
 import { openSizing } from './sizing.js';
@@ -50,14 +54,8 @@ export async function reload() {
 }
 export const getWells = () => wells;
 
-export function showBoreLayer(on) {
-  if (on) { if (!map.hasLayer(group)) group.addTo(map); }
-  else {
-    map.removeLayer(group);
-    if (candMarker) { map.removeLayer(candMarker); candMarker = null; }
-    stopGuide();
-  }
-}
+/** Take the mark of an unfinished site check off the map (another land was chosen). */
+export function dropSiteMark() { if (candMarker) { map.removeLayer(candMarker); candMarker = null; renderMarkers(); } }
 
 function renderMarkers() {
   group.clearLayers();
@@ -82,7 +80,7 @@ const dU = () => settings.depthUnit === 'm' ? 'm' : 'ft';
 const showDepth = ft => ft == null || ft === '' ? '–' : settings.depthUnit === 'm' ? `${(ft * FT).toFixed(1)} m` : `${Math.round(ft)} ft`;
 const toInput = ft => ft == null || ft === '' ? '' : settings.depthUnit === 'm' ? +(ft * FT).toFixed(1) : +(+ft).toFixed(1);
 const fromInput = v => v === '' || v == null || isNaN(+v) ? null : settings.depthUnit === 'm' ? +v / FT : +v;
-const showYield = w => w.yield ? `${w.yield} ${YIELD_UNITS[w.yieldUnit] || ''}` : '–';
+export const showYield = w => w.yield ? `${w.yield} ${YIELD_UNITS[w.yieldUnit] || ''}` : '–';
 // How much water came in at a strike, the way drillers say it: inches of flow from the bore
 const STRIKE_Q = [['', 'Total flow?'], ['0', 'Wet / trace'], ['0.5', '½ inch'], ['1', '1 inch'], ['1.5', '1½ inch'], ['2', '2 inch'], ['3', '3 inch or more']];
 const Q_SHORT = { 0: 'trace', 0.5: '½ in', 1: '1 in', 1.5: '1½ in', 2: '2 in', 3: '3+ in' };
@@ -92,7 +90,11 @@ const strikeRow = s => `<div class="strike"><input type="number" inputmode="deci
 const strikesText = w => strikesOf(w).map(s => `${showDepth(s.ft)}${s.q != null ? ` (${Q_SHORT[s.q] ?? `${s.q} in`})` : ''}`).join(', ') || '–';
 
 /* ---------- Home / list ---------- */
-export async function boreHome(state = 'peek') {
+/** Back from a borewell screen: to the selected land, or the start screen. With a state: the My places list. */
+export const boreHome = state => (state ? placesHome(state) : (selectedId = null, renderMarkers(), landResume()));
+
+/** My places: saved lands and recorded borewells in one list. */
+export async function placesHome(state = 'half') {
   settings = await getSettings();
   selectedId = null; renderMarkers();
   const counts = {};
@@ -103,9 +105,15 @@ export async function boreHome(state = 'peek') {
     .map(w => ({ w, d: fix ? haversine([fix.lat, fix.lon], [w.lat, w.lon]) : null }))
     .sort((a, b) => (a.d != null && b.d != null ? a.d - b.d : 0));
   const chips = [['all', `All ${wells.length}`], ...Object.entries(STATUS).filter(([k]) => counts[k]).map(([k, s]) => [k, `${s.label} ${counts[k]}`])];
-  sheet.show(`<div class="sh-head"><h2>Borewells<span class="sub">${wells.length ? `${drilled} recorded · ${counts.working || 0} working${counts.candidate ? ` · ${counts.candidate} candidate site${counts.candidate > 1 ? 's' : ''}` : ''}` : 'Mark wells by precise GPS, plan new points'}</span></h2>
-      <button class="sh-close" data-a="list" aria-label="List">${icon('list')}</button></div>
-    <div class="row tiles" style="margin-top:8px"><button class="btn water" data-a="add">${icon('plus')} Add borewell</button><button class="btn" data-a="site">${icon('site')} Check site</button><button class="btn" data-a="depth">${icon('drop')} Water depth</button><button class="btn" data-a="tools">${icon('tools')} Tools</button></div>
+  setTab('places');
+  const lands = await landsHtml();
+  sheet.show(`<div class="sh-head"><h2>My places<span class="sub">Kept on this phone, and open without internet</span></h2>
+      <button class="sh-close" data-a="shut" aria-label="Close">${icon('close')}</button></div>
+    <div class="row tiles" style="margin-top:8px"><button class="btn water" data-a="add">${icon('plus')} Add borewell</button><button class="btn" data-a="walk">${icon('gps')} Measure land by walking</button></div>
+    <div class="section-title">My lands</div>${lands}
+    ${boreGroups().map(g => `<button class="btn" style="width:100%;margin-top:8px" data-grp="${g.map(w => w.id).join(',')}">${icon('chart')} Compare ${g.map(w => esc(w.code)).join(', ')}</button>`).join('')}
+    <div class="section-title">Borewells</div>
+    ${wells.length ? `<p class="small muted" style="margin:0">${drilled} recorded · ${counts.working || 0} working${counts.candidate ? ` · ${counts.candidate} candidate site${counts.candidate > 1 ? 's' : ''}` : ''}</p>` : ''}
     ${wells.length ? `<div class="chips" style="margin-top:12px">${chips.map(([k, l]) => `<button class="chip ${filter === k ? 'on' : ''}" data-f="${k}">${esc(l)}</button>`).join('')}</div>
     <ul class="list">${list.map(({ w, d }) => `<li data-id="${w.id}"><span class="swatch" style="background:${(STATUS[w.status] || STATUS.working).color}"></span>
       <div class="grow"><div class="t">${esc(w.code)}${w.name ? ` · ${esc(w.name)}` : ''}</div>
@@ -115,11 +123,11 @@ export async function boreHome(state = 'peek') {
     : `<p class="note">Tip: stand next to each existing borewell and tap <b>Add borewell</b>. The app averages many GPS readings for a precise point, so you can find a buried or capped bore again later.</p>`}`, state);
   const b = sheet.body;
   b.querySelector('[data-a="add"]').onclick = addWell;
-  b.querySelector('[data-a="site"]').onclick = checkSite;
-  b.querySelector('[data-a="depth"]').onclick = depthHere;
-  b.querySelector('[data-a="tools"]').onclick = openTools;
-  b.querySelector('[data-a="list"]').onclick = () => sheet.set(sheet.state === 'peek' ? 'half' : 'peek');
+  b.querySelector('[data-a="walk"]').onclick = startWalk;
+  b.querySelector('[data-a="shut"]').onclick = () => landResume();
+  bindLands(b);
   b.querySelector('[data-a="fit"]')?.addEventListener('click', fitAll);
+  b.querySelectorAll('[data-grp]').forEach(x => { x.onclick = () => { const ids = x.dataset.grp.split(','); openCompare(wells.filter(w => ids.includes(w.id))); }; });
   b.querySelectorAll('[data-f]').forEach(c => c.onclick = () => { filter = c.dataset.f; boreHome('half'); });
   b.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => showWell(li.dataset.id, { fly: true }));
 }
@@ -215,7 +223,7 @@ export async function getPosition(title) {
 
 /* ---------- Water depth (government observation wells) ---------- */
 /** Depths where water was struck (feet), shallowest first. Older records only have "water first found". */
-const strikesOf = w => (w.strikes?.length ? w.strikes : w.firstWaterFt ? [{ ft: w.firstWaterFt, q: null }] : []);
+export const strikesOf = w => (w.strikes?.length ? w.strikes : w.firstWaterFt ? [{ ft: w.firstWaterFt, q: null }] : []);
 
 /**
  * Your drilled borewells within 5 km (`firstId` first, then nearest), in metres, for the depth profile: water
@@ -297,7 +305,7 @@ async function pumpInputs(w, lat, lon) {
 const openPump = async (w, lat, lon, onManual) => { const d = await pumpInputs(w, lat, lon); openPumpCalc(d.title, { ...d, onManual }); };
 
 /* ---------- Where a tool works: found, never asked ---------- */
-const inUse = w => ['working', 'low', 'seasonal'].includes(w.status);
+export const inUse = w => ['working', 'low', 'seasonal'].includes(w.status);
 /** The middle of the part of the map not covered by the sheet. */
 function seenCentre() {
   const s = map.getSize(), y = (70 + Math.max(120, window.innerHeight - sheet.visible())) / 2, c = map.containerPointToLatLng([s.x / 2, Math.min(y, s.y)]);
@@ -350,6 +358,10 @@ export async function flowFrom() {
   const at = await placeNow(SPOT);
   openFlowMap(at.lat, at.lon, { title: at.w ? at.label : at.how === 'gps' ? 'Where you are' : 'This spot', onClose: () => (at.w ? showWell(at.w.id) : boreHome()) });
 }
+/** The same tools for a point already chosen (the land screen). */
+export const depthAt = async (lat, lon, title) => openProfile(lat, lon, await profileOpts(lat, lon, null, title));
+export const flowAt = (lat, lon, title, onClose) => openFlowMap(lat, lon, { title, onClose });
+export const pumpAt = (lat, lon) => openPump({}, lat, lon);
 export async function pumpFrom() { const at = await placeNow(MOTOR); openPump(at.w || {}, at.lat, at.lon); }
 export const waterTodayFrom = async () => openWaterToday(await placeNow(MOTOR));
 export const lowWaterFrom = async () => openLowWater(await placeNow(MOTOR));
@@ -513,6 +525,7 @@ export async function showWell(id, { fly = false } = {}) {
     : w.drillLog?.end ? `<div class="section-title">Drilling log</div><div class="gw-profile">${stripSvg(w.drillLog)}</div><button class="btn" style="width:100%" data-a="dlog">${icon('list')} Open the drilling log</button>` : ''}
     <div class="section-title">${cand ? 'Water flow & pump' : 'Underground water flow'}</div>
     <div class="row"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button>${cand ? `<button class="btn" data-a="pcalc">${icon('chart')} Pump analysis</button>` : ''}</div>
+    ${!cand && boreGroup(w).length >= 2 ? `<button class="btn" style="width:100%;margin-top:8px" data-a="cmp">${icon('chart')} Compare with ${boreGroup(w).length - 1} bore${boreGroup(w).length > 2 ? 's' : ''} nearby</button>` : ''}
     <div class="section-title">Photos</div>
     <div class="photos">${photos.map(p => `<img data-ph="${p.id}" alt="Photo" src="${URL.createObjectURL(p.blob)}">`).join('')}<label class="add">${icon('camera')}<input type="file" accept="image/*" capture="environment" hidden data-a="photo"></label></div>
     <dl class="kv card">
@@ -549,6 +562,7 @@ export async function showWell(id, { fly = false } = {}) {
   b.querySelector('[data-a="recheck"]')?.addEventListener('click', () => runSiteCheck(w.lat, w.lon, { acc: w.acc, existing: w }));
   b.querySelector('[data-a="depth"]').onclick = async () => openProfile(w.lat, w.lon, await profileOpts(w.lat, w.lon, w.id, `Water depth at ${w.code}`));
   b.querySelector('[data-a="flow"]').onclick = () => openFlowMap(w.lat, w.lon, { title: `${w.code}${w.name ? ` · ${w.name}` : ''}`, onClose: () => showWell(w.id) });
+  b.querySelector('[data-a="cmp"]')?.addEventListener('click', () => openCompare(boreGroup(w), { back: () => showWell(w.id) }));
   b.querySelectorAll('[data-a="dlog"]').forEach(x => { x.onclick = () => openDrillLog(w); });
   b.querySelector('[data-a="cost"]')?.addEventListener('click', () => { const d = typicalDepth(w.lat, w.lon); openDrillCost({ depthFt: d || 600, title: w.code, note: d ? `Depth starts from your recorded bores nearby (${Math.round(d)} ft).` : '' }); });
   const afterTest = async w2 => { await reload(); showWell(w2.id); };
@@ -712,27 +726,30 @@ function localStats(lat, lon, excludeId) {
   };
 }
 
-function rate(ctx, loc, gw, recs = []) {
-  const pr = prospectFromLandform(ctx.geomorph);
-  let score = pr?.score ?? 1.5;
-  const reasons = [];
+function rate(ctx, loc, gw, recs = [], clue = null) {
+  const pr = prospectFromLandform(ctx.geomorph), scored = clue?.score != null;
+  // With the field clues at hand the rating starts from the score the groundwater map shows here, so the two agree;
+  // that score already counts landform, slope and streams. Only recorded bores then move it: how high water stands
+  // says little about how much a bore gives.
+  let score = scored ? 0.696 + 0.0348 * clue.score : pr?.score ?? 1.5;
+  const reasons = scored ? [['•', `Groundwater map: ${clue.score} out of 100 here`], ...clueReasons(clue)] : [];
   if (pr?.why) reasons.push([pr.score >= 2 ? '+' : pr.score >= 1.4 ? '•' : '–', `Landform: ${pr.why}`]);
   if (ctx.slope != null) {
-    if (ctx.slope > 8) { score -= 0.7; reasons.push(['–', `Steep slope (${ctx.slope.toFixed(1)}°) – water runs off, low recharge`]); }
-    else if (ctx.slope > 3) { score -= 0.3; reasons.push(['•', `Moderate slope (${ctx.slope.toFixed(1)}°)`]); }
+    if (ctx.slope > 8) { if (!scored) score -= 0.7; reasons.push(['–', `Steep slope (${ctx.slope.toFixed(1)}°) – water runs off, low recharge`]); }
+    else if (ctx.slope > 3) { if (!scored) score -= 0.3; reasons.push(['•', `Moderate slope (${ctx.slope.toFixed(1)}°)`]); }
     else reasons.push(['+', `Gentle slope (${ctx.slope.toFixed(1)}°) – good for recharge`]);
   }
-  if (ctx.drainage && ctx.drainage.dist < 100) { score += 0.3; reasons.push(['+', `Stream line ${fmtDist(ctx.drainage.dist)} away – streams often follow rock fractures`]); }
-  if (ctx.water && ctx.water.dist < 500) { score += 0.3; reasons.push(['+', `${ctx.water.name} ${fmtDist(ctx.water.dist)} away – recharge source`]); }
+  if (ctx.drainage && ctx.drainage.dist < 100) { if (!scored) score += 0.3; reasons.push(['+', `Stream line ${fmtDist(ctx.drainage.dist)} away – streams often follow rock fractures`]); }
+  if (ctx.water && ctx.water.dist < 500) { if (!scored) score += 0.3; reasons.push(['+', `${ctx.water.name} ${fmtDist(ctx.water.dist)} away – recharge source`]); }
   if (gw) {
     const rough = gw.conf === 'Low' ? ' (wells far away – rough guide)' : '';
     const kind = gw.layered ? 'Open wells' : 'Govt wells';
-    if (gw.low <= 8) { score += 0.2; reasons.push(['+', `${kind} nearby: water stays within ${gwDepth(gw.low)} even in summer${rough}`]); }
-    else if (gw.low >= 25) { score -= 0.3; reasons.push(['–', `${kind} nearby: water drops to ${gwDepth(gw.low)} in summer${rough}`]); }
+    if (gw.low <= 8) { if (!scored) score += 0.2; reasons.push(['+', `${kind} nearby: water stays within ${gwDepth(gw.low)} even in summer${rough}`]); }
+    else if (gw.low >= 25) { if (!scored) score -= 0.3; reasons.push(['–', `${kind} nearby: water drops to ${gwDepth(gw.low)} in summer${rough}`]); }
     else reasons.push(['•', `${kind} nearby: water at ${gwDepth(gw.high)} after rains, ${gwDepth(gw.low)} in summer${rough}`]);
     if (gw.deep) reasons.push(['•', `Govt borewells nearby (to ${gwDepth(gw.deep.reach)}): water stands at ${gwDepth(gw.deep.high)} after rains, ${gwDepth(gw.deep.low)} in summer`]);
-    if (gw.trend != null && gw.trend > 0.3) { score -= 0.2; reasons.push(['–', `Water table ${trendText(gw.trend)}`]); }
-    else if (gw.trend != null && gw.trend < -0.3) { score += 0.1; reasons.push(['+', `Water table ${trendText(gw.trend)}`]); }
+    if (gw.trend != null && gw.trend > 0.3) { if (!scored) score -= 0.2; reasons.push(['–', `Water table ${trendText(gw.trend)}`]); }
+    else if (gw.trend != null && gw.trend < -0.3) { if (!scored) score += 0.1; reasons.push(['+', `Water table ${trendText(gw.trend)}`]); }
   }
   if (loc.judged >= 3) {
     score += (loc.rate - 0.5) * 1.6;
@@ -747,7 +764,7 @@ function rate(ctx, loc, gw, recs = []) {
   }
   if (loc.nearest && loc.nearest.d < settings.spacingM) reasons.push(['–', `Only ${fmtDist(loc.nearest.d)} from ${loc.nearest.w.code} – may interfere (your limit: ${settings.spacingM} m)`]);
   score = Math.max(0, Math.min(3.5, score));
-  const level = !pr && ctx.slope == null && !gw ? 'Unknown' : score >= 2.4 ? 'Favourable' : score >= 1.6 ? 'Fair' : 'Unfavourable';
+  const level = !pr && ctx.slope == null && !gw && !scored ? 'Unknown' : score >= 2.4 ? 'Favourable' : score >= 1.6 ? 'Fair' : 'Unfavourable';
   return { score: +score.toFixed(2), level, reasons, prospect: pr };
 }
 
@@ -768,9 +785,9 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
   const circle = L.circle([lat, lon], { radius: settings.spacingM, color: '#8e24aa', weight: 1.5, dashArray: '5 5', fillOpacity: 0.05, interactive: false }).addTo(group);
   flyTo([lat, lon], 17);
   sheet.show(`<div class="loading"><span class="spinner"></span> Checking landform, slope, streams, tanks and nearby water levels…</div>`, 'peek');
-  const [ctx, loc, gw] = await Promise.all([siteContext(lat, lon), Promise.resolve(localStats(lat, lon, existing?.id)), estimateAt(lat, lon).catch(() => null)]);
+  const [ctx, gw, clue] = await Promise.all([siteContext(lat, lon), estimateAt(lat, lon).catch(() => null), clueTile(...tileOf(lat, lon)).then(t => t.at(lat, lon)).catch(() => null)]), loc = localStats(lat, lon, existing?.id);
   const bores = await nearbyRecords(lat, lon);
-  const r = rate(ctx, loc, gw, bores);
+  const r = rate(ctx, loc, gw, bores, clue);
   const site = {
     gw: estimateSnapshot(gw),
     checkedAt: Date.now(), rating: r, landform: r.prospect?.chain || null, prospect: r.prospect?.level || null,
@@ -784,7 +801,7 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
       <button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
     <div class="card" style="border-left:6px solid ${col}"><div class="small muted">Indicative rating</div><div class="big-num" style="color:${col}">${r.level}</div>
       <ul style="margin:6px 0 0;padding-left:0;list-style:none;font-size:14.5px;line-height:1.5">${r.reasons.map(([s, t]) => `<li><b style="color:${s === '+' ? '#1d8f4e' : s === '–' ? '#d32f2f' : '#a15c00'};display:inline-block;width:16px">${s}</b>${esc(t)}</li>`).join('')}</ul></div>
-    <div class="row"><button class="btn water" data-a="save">${icon('save')} ${existing ? 'Update site' : 'Save as candidate'}</button><button class="btn" data-a="gwp">${icon('layers')} Groundwater map</button></div>
+    <div class="row"><button class="btn water" data-a="save">${icon('save')} ${existing ? 'Update site' : 'Save as candidate'}</button><button class="btn" data-a="gwp">${icon('layers')} ISRO prospects map</button></div>
     ${existing || onBack ? '' : `<button class="btn" style="width:100%;margin-top:8px" data-a="exact">${icon('gps')} Check the exact spot where I stand</button><p class="small muted" style="margin:6px 0 0">This is for the purple mark on the map. For another place, move the map there and tap Check site again.</p>`}
     <div class="section-title">Water depth here</div>
     ${gw ? `${gwSummaryHtml(gw)}<div class="gw-profile">${profileSvg(gw, bores)}</div>
@@ -804,7 +821,7 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
       ${loc.avgDepthOk ? `<dt>Avg depth of yielding wells</dt><dd>${showDepth(loc.avgDepthOk)}</dd>` : ''}
       ${loc.avgSwl ? `<dt>Avg water level nearby</dt><dd>${showDepth(loc.avgSwl)}</dd>` : ''}
     </dl>
-    <p class="note warn">This is a screening guide from remote-sensing maps (1:50,000 scale) and your own records – not a guarantee of water. Before drilling, get a geophysical (resistivity) survey done at the exact point and compare a few candidate sites.</p>`, 'half');
+    <p class="note warn">This is a screening guide from satellite images, public maps and your own records – not a guarantee of water. Before drilling, get a geophysical (resistivity) survey done at the exact point and compare a few candidate sites.</p>`, 'half');
   const b = sheet.body;
   const cleanup = () => { group.removeLayer(circle); if (candMarker) { map.removeLayer(candMarker); candMarker = null; } };
   b.querySelector('[data-a="close"]').onclick = () => { cleanup(); onBack ? onBack() : existing ? showWell(existing.id) : boreHome(); };

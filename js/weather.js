@@ -6,7 +6,7 @@ import { db } from './db.js';
 
 const H = 3600e3;
 /** Usual month values, inland Tamil Nadu (Open-Meteo archive 2016–2025 at 11.25, 78.25; sunshine NASA POWER), January first. */
-const USUAL = {
+export const USUAL = {
   rain: [46, 12, 21, 39, 111, 104, 100, 118, 134, 200, 201, 104], // mm a month
   et0: [4.1, 5.3, 6.1, 6.3, 5.3, 5.0, 4.7, 4.7, 4.7, 4.0, 3.5, 3.5], // mm a day
   tmax: [31, 34, 37, 38, 37, 35, 34, 34, 34, 32, 31, 30],

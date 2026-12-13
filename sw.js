@@ -1,5 +1,5 @@
 // LandWell service worker: offline app shell, cached map tiles, last-known land lookups.
-const VERSION = 'v1.7.1';
+const VERSION = 'v1.8.0';
 const SHELL = `lw-shell-${VERSION}`;
 const TILES = 'lw-tiles-v1';
 const API = 'lw-api-v1';
@@ -10,6 +10,7 @@ const SHELL_FILES = [
   'js/app.js', 'js/ui.js', 'js/map.js', 'js/geo.js', 'js/gps.js', 'js/db.js', 'js/sources.js',
   'js/land.js', 'js/sketch.js', 'js/bore.js', 'js/io.js', 'js/districts.js', 'js/groundwater.js', 'js/pumptest.js', 'js/flowmap.js', 'js/pumpcalc.js',
   'js/tools.js', 'js/bestspot.js', 'js/drilllog.js', 'js/drillcost.js', 'js/weather.js', 'js/watertoday.js', 'js/lowwater.js', 'js/sizing.js',
+  'js/clues.js', 'js/gwmap.js', 'js/plot.js', 'js/geology.js', 'js/compare.js', 'js/harvest.js', 'js/walk.js', 'js/i18n.js', 'js/ta.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
