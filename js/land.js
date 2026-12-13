@@ -1,7 +1,7 @@
 // Choosing a land: tap, GPS, survey number search, drawn, walked or saved. Each opens its own analysis screen (plot.js).
 // Also the survey record, all subdivisions of a survey number and the FMB-style sketch.
 import { map, fitBounds, flyTo, nextFix } from './map.js';
-import { parcelAt, villageAt, surveyParcels, villagesOfDistrict } from './sources.js';
+import { parcelAt, villageAt, surveyParcels, villagesOfDistrict, inTN } from './sources.js';
 import { DISTRICTS } from './districts.js';
 import { db, uid, getSettings, saveSettings } from './db.js';
 import { sheet, panel, popover, toast, esc, icon, copyText, shareOrDownload, confirmBox, $ } from './ui.js';
@@ -24,14 +24,17 @@ export function initLand() {
   hl = L.layerGroup().addTo(map);
 }
 
+/** Survey numbers can be found only in Tamil Nadu (TNGIS land records). */
+const tnView = () => { const c = map.getCenter(); return inTN(c.lat, c.lng); };
+
 /** The start screen: how to choose a land. */
 export function landHome() {
   setTab('map');
   sheet.show(`<div class="sh-head"><h2>Tap your land on the map<span class="sub">See its groundwater and the best borewell points</span></h2></div>
-    <div class="row tiles" style="margin-top:8px"><button class="btn primary" data-a="here">${icon('gps')} Where I stand</button><button class="btn" data-a="search">${icon('search')} Find survey no.</button><button class="btn" data-a="draw">${icon('edit')} Draw it</button></div>`, 'peek');
+    <div class="row tiles" style="margin-top:8px"><button class="btn primary" data-a="here">${icon('gps')} Where I stand</button>${tnView() ? `<button class="btn" data-a="search">${icon('search')} Find survey no.</button>` : ''}<button class="btn" data-a="draw">${icon('edit')} Draw it</button></div>`, 'peek');
   const b = sheet.body;
   b.querySelector('[data-a="here"]').onclick = lookupHere;
-  b.querySelector('[data-a="search"]').onclick = openSearch;
+  b.querySelector('[data-a="search"]')?.addEventListener('click', openSearch);
   b.querySelector('[data-a="draw"]').onclick = () => drawField(openField, 'Analyse this land');
 }
 
@@ -84,6 +87,7 @@ export async function lookup(lat, lon, { acc } = {}) {
   const seq = ++lookupSeq, stale = () => seq !== lookupSeq || !sheet.body.querySelector('#slowBox'); // something else was opened meanwhile
   dropSiteMark();
   drawPoint(lat, lon, acc);
+  if (!inTN(lat, lon)) { around(lat, lon); return; } // land records only in Tamil Nadu: elsewhere, the land around the spot (or draw it)
   sheet.show(`<div class="loading"><span class="spinner"></span> Finding the land here…</div><div id="slowBox"></div>`, 'peek');
   for (const get of [clueTile, hydroTile]) get(...tileOf(lat, lon)).catch(() => {}); // start reading the satellite images while the survey server answers
   setTimeout(() => {

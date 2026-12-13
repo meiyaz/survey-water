@@ -1,8 +1,9 @@
 // LandWell service worker: offline app shell, cached map tiles, last-known land lookups.
-const VERSION = 'v1.8.0';
+const VERSION = 'v1.9.0';
 const SHELL = `lw-shell-${VERSION}`;
 const TILES = 'lw-tiles-v1';
 const API = 'lw-api-v1';
+const GW = 'lw-gw-v1'; // government well squares: kept across app updates
 const MAX_TILES = 4000;
 
 const SHELL_FILES = [
@@ -10,7 +11,7 @@ const SHELL_FILES = [
   'js/app.js', 'js/ui.js', 'js/map.js', 'js/geo.js', 'js/gps.js', 'js/db.js', 'js/sources.js',
   'js/land.js', 'js/sketch.js', 'js/bore.js', 'js/io.js', 'js/districts.js', 'js/groundwater.js', 'js/pumptest.js', 'js/flowmap.js', 'js/pumpcalc.js',
   'js/tools.js', 'js/bestspot.js', 'js/drilllog.js', 'js/drillcost.js', 'js/weather.js', 'js/watertoday.js', 'js/lowwater.js', 'js/sizing.js',
-  'js/clues.js', 'js/gwmap.js', 'js/plot.js', 'js/geology.js', 'js/compare.js', 'js/harvest.js', 'js/walk.js', 'js/i18n.js', 'js/ta.js',
+  'js/clues.js', 'js/gwmap.js', 'js/plot.js', 'js/geology.js', 'js/compare.js', 'js/harvest.js', 'js/walk.js', 'js/i18n.js', 'js/ta.js', 'js/states.js', 'data/gw/index.json',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
@@ -38,7 +39,8 @@ const isTile = u =>
   /tile\.openstreetmap\.org/.test(u.host) ||
   /elevation-tiles-prod\/terrarium\//.test(u.pathname) ||
   (/(tngis\.tn\.gov\.in|nrsc\.gov\.in)$/.test(u.host) && /request=getmap/i.test(u.search));
-const isApi = u => u.host === 'tngis.tn.gov.in' && /request=(getfeatureinfo|getfeature)/i.test(u.search);
+const isApi = u => (/^(tngis\.tn\.gov\.in|bhuvan-vec2\.nrsc\.gov\.in)$/.test(u.host) && /request=(getfeatureinfo|getfeature)/i.test(u.search)) || u.host === 'macrostrat.org';
+const isWellSquare = u => u.origin === location.origin && /\/data\/gw\/-?\d+_-?\d+\.json$/.test(u.pathname);
 
 let trimming = false;
 async function trimTiles() {
@@ -77,6 +79,22 @@ self.addEventListener('fetch', e => {
       } catch {
         return new Response('', { status: 504 });
       }
+    })());
+    return;
+  }
+
+  // Government well squares: their address carries the build date, so a kept copy is right until the data is rebuilt
+  if (isWellSquare(url)) {
+    e.respondWith((async () => {
+      const c = await caches.open(GW);
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const r = await fetch(req);
+      if (r.ok) {
+        await Promise.all((await c.keys()).filter(k => new URL(k.url).pathname === url.pathname).map(k => c.delete(k))); // the older build
+        c.put(req, r.clone());
+      }
+      return r;
     })());
     return;
   }

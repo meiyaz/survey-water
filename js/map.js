@@ -56,20 +56,20 @@ export const OVERLAYS = {
     legendHtml: fieldLegend, make: () => gwMapLayer() },
   gwlevels: { name: 'Govt water-level wells', desc: 'Depth to water in observation wells, TN SW&GW Dept', on: true, opacity: 1,
     legendHtml: gwLegendHtml, make: () => gwLayer() },
-  cadastral: { name: 'Survey boundaries', desc: 'TNGIS cadastral (zoom in to see)', on: true, opacity: 1,
+  cadastral: { name: 'Survey boundaries', desc: 'Tamil Nadu only (TNGIS); zoom in to see', on: true, opacity: 1,
     make: () => wms(TNGIS_WMS, LYR.parcel, { minZoom: 14, crossOrigin: true, attribution: 'Cadastral © TNGIS' }) },
-  villages: { name: 'Village boundaries', desc: 'TNGIS revenue villages', opacity: 0.8,
+  villages: { name: 'Village boundaries', desc: 'Tamil Nadu only (TNGIS)', opacity: 0.8,
     make: () => wms(TNGIS_WMS, LYR.village, { minZoom: 10, crossOrigin: true, attribution: 'TNGIS' }) },
   gwp: { name: 'ISRO groundwater prospects', desc: 'Bhuvan – probable depth & yield', opacity: 0.4, legend: GWP_LEGEND,
     make: () => wms(BHUVAN_WMS, LYR.gwp, { attribution: 'Ground water prospects © NRSC/ISRO Bhuvan' }) },
-  geomorph: { name: 'Hydro-geomorphology', desc: 'TNGIS landforms', opacity: 0.5,
+  geomorph: { name: 'Hydro-geomorphology', desc: 'Tamil Nadu only (TNGIS)', opacity: 0.5,
     legend: `${TNGIS_WMS}?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&LAYER=${LYR.geomorph}`,
     make: () => wms(TNGIS_WMS, LYR.geomorph, { crossOrigin: true, attribution: 'TNGIS' }) },
-  drainage: { name: 'Streams / drainage', desc: 'TNGIS drainage lines', opacity: 0.9,
+  drainage: { name: 'Streams / drainage', desc: 'Tamil Nadu only (TNGIS)', opacity: 0.9,
     make: () => wms(TNGIS_WMS, LYR.drainage, { minZoom: 11, crossOrigin: true, attribution: 'TNGIS' }) },
   nrega: { name: 'Govt-scheme wells (MGNREGA)', desc: 'Open wells and borewell / well recharge works, Bhuvan · zoom in', opacity: 1,
     legendHtml: nregaLegend, make: () => nregaLayer() },
-  water: { name: 'Tanks & water bodies', desc: 'TNGIS / WRD', opacity: 0.8,
+  water: { name: 'Tanks & water bodies', desc: 'Tamil Nadu only (TNGIS / WRD)', opacity: 0.8,
     make: () => wms(TNGIS_WMS, LYR.waterbody, { minZoom: 10, crossOrigin: true, attribution: 'TNGIS' }) },
 };
 
@@ -77,7 +77,7 @@ let baseLayer, baseKey, overlayLayers = {};
 
 export async function initMap() {
   const s = await getSettings();
-  const last = s.view || { center: [11.1271, 78.6569], zoom: 7 }; // Tamil Nadu
+  const last = s.view || { center: [22.5, 79.5], zoom: 5 }; // India
   map = L.map('map', { zoomControl: false, attributionControl: true, maxZoom: 21, minZoom: 4, tapTolerance: 20, worldCopyJump: true })
     .setView(last.center, last.zoom);
   map.attributionControl.setPrefix(false);

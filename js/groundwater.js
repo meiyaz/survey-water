@@ -1,32 +1,50 @@
-// Government groundwater observation wells (Tamil Nadu SW&GW Department, via the National Water Data Portal):
-// a map layer coloured by depth to water, station details with a chart, and a layered depth profile for any
-// point, estimated from the nearest stations. Data: data/gw-tn.json, built by tools/build_groundwater.py.
+// Government groundwater observation wells across India (Central Ground Water Board and state ground water
+// departments, via the National Water Data Portal): a map layer coloured by depth to water, station details
+// with a chart, and a layered depth profile for any point, estimated from the nearest stations.
+// Data: data/gw/, one file per 1-degree square, built by tools/build_groundwater.py.
 import { map, isMeasuring, enableOverlay } from './map.js';
 import { panel, esc, icon, $, toast, shareOrDownload } from './ui.js';
 import { haversine, fmtDist } from './geo.js';
 import { getSettings, saveSettings } from './db.js';
 import { svgToPng } from './sketch.js';
 
-const DATA_URL = 'data/gw-tn.json';
+const GW_DIR = 'data/gw/';
 const FT = 0.3048;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const AQ = { U: 'unconfined', C: 'confined', S: 'semi-confined' };
 const SEARCH_M = 15000; // look for stations within 15 km
 
 // drillPref: how deep to draw the profile (m), 0 = auto; scaleMode: 'true' depth scale or 'stretch' (square root)
-let dataP = null, D = null, unit = 'ft', drillPref = 0, scaleMode = 'true';
+let indexP = null, LAST = null, unit = 'ft', drillPref = 0, scaleMode = 'true';
+const cells = new Map();
 
 /* ---------- Data ---------- */
-export function loadStations() {
-  if (!dataP) {
-    dataP = (async () => {
-      const r = await fetch(DATA_URL);
-      if (!r.ok) throw new Error('Could not load groundwater data');
-      D = parse(await r.json());
-      return D;
-    })().catch(e => { dataP = null; throw new Error(navigator.onLine ? e.message : 'Groundwater data needs internet the first time'); });
+const offline = e => new Error(navigator.onLine ? e.message : 'Groundwater data needs internet the first time');
+function gwIndex() {
+  indexP ||= fetch(`${GW_DIR}index.json`).then(r => { if (!r.ok) throw new Error('Could not load groundwater data'); return r.json(); })
+    .then(j => { LAST = mIdx(j.last); return j; })
+    .catch(e => { indexP = null; throw offline(e); });
+  return indexP;
+}
+function cell(k) {
+  if (!cells.has(k)) {
+    const p = gwIndex().then(ix => fetch(`${GW_DIR}${k}.json?b=${ix.built}`)).then(r => { if (!r.ok) throw new Error('Could not load groundwater data'); return r.json(); }).then(j => parse(j).stations);
+    cells.set(k, p); p.catch(() => cells.delete(k));
   }
-  return dataP;
+  return cells.get(k);
+}
+/** Government wells in a box (degrees): only the 1-degree squares that have any are fetched. */
+export async function stationsIn(s, w, n, e) {
+  const ix = await gwIndex(), keys = [];
+  for (let y = Math.floor(s); y <= Math.floor(n); y++) for (let x = Math.floor(w); x <= Math.floor(e); x++) if (ix.cells[`${y}_${x}`]) keys.push(`${y}_${x}`);
+  if (keys.length > 40) throw new Error('Zoom in to see government wells');
+  const parts = await Promise.all(keys.map(k => cell(k).catch(err => { throw offline(err); })));
+  return { stations: parts.flat(), lastM: LAST };
+}
+/** Government wells within `r` metres (as a box) of a point. */
+export function stationsNear(lat, lon, r = SEARCH_M) {
+  const dy = r / 110600, dx = r / (111320 * Math.cos((lat * Math.PI) / 180));
+  return stationsIn(lat - dy, lon - dx, lat + dy, lon + dx);
 }
 
 const mIdx = s => +s.slice(0, 4) * 12 + (+s.slice(5, 7) - 1);
@@ -38,7 +56,7 @@ const median = a => {
 };
 
 function parse(raw) {
-  const m0 = mIdx(raw.m0), lastM = mIdx(raw.last);
+  const m0 = mIdx(raw.m0), lastM = LAST ?? mIdx(raw.last);
   // The source cuts rock names at 50 characters, e.g. "Acidic Rocks (Pegmatite, Granite, Syenite, Rhyolit"
   raw.rocks = raw.rocks.map(r => (r.includes('(') && !r.includes(')') ? `${r.trim()}…)` : r));
   const stations = raw.s.map(a => {
@@ -51,7 +69,7 @@ function parse(raw) {
     };
     return Object.assign(s, stationStats(s, lastM));
   });
-  return { stations, lastM, built: raw.built };
+  return { stations, lastM };
 }
 
 /** Typical shallowest/deepest level, driest month, trend. Levels are metres below ground. */
@@ -59,31 +77,34 @@ export function stationStats(s, lastM) {
   const pts = [];
   s.levels.forEach((v, i) => { if (v != null) pts.push([s.first + i, v]); });
   const latest = pts.length ? { m: pts[pts.length - 1][0], v: pts[pts.length - 1][1] } : null;
-  const win = (from, to) => pts.filter(([m]) => m > lastM - from && m <= lastM - to).map(p => p[1]);
+  // Counted back from the well's own last reading: the national (CGWB) readings are published about two years late
+  // Wells read monthly need 4 readings in a year to count it; those read only before and after the monsoon, 2
+  const end = latest ? latest.m : lastM, perYear = pts.length / Math.max(1, (end - pts[0]?.[0] + 1) / 12), few = perYear >= 8 ? 4 : 2;
+  const win = (from, to) => pts.filter(([m]) => m > end - from && m <= end - to).map(p => p[1]);
   // Each of the last 3 years: the shallowest and deepest reading; then the median across years. Using each
-  // year's own extremes (not fixed months) follows the local monsoon, which differs across Tamil Nadu.
+  // year's own extremes (not fixed months) follows the local monsoon, which differs from place to place.
   const hi = [], lo = [];
   for (let y = 0; y < 3; y++) {
     const w = win(12 * (y + 1), 12 * y);
-    if (w.length >= 4) { hi.push(Math.min(...w)); lo.push(Math.max(...w)); }
+    if (w.length >= few) { hi.push(Math.min(...w)); lo.push(Math.max(...w)); }
   }
   const five = win(60, 0);
   // Trend: slope of each calendar year's median level (m per year; positive = water getting deeper)
   const byYear = {};
   pts.forEach(([m, v]) => (byYear[Math.floor(m / 12)] ||= []).push(v));
-  const yrs = Object.entries(byYear).filter(([, v]) => v.length >= 4).map(([y, v]) => [+y, median(v)]);
+  const yrs = Object.entries(byYear).filter(([, v]) => v.length >= few).map(([y, v]) => [+y, median(v)]);
   let trend = null;
   if (yrs.length >= 4) {
     const n = yrs.length, mx = yrs.reduce((t, p) => t + p[0], 0) / n, my = yrs.reduce((t, p) => t + p[1], 0) / n;
     const sxx = yrs.reduce((t, p) => t + (p[0] - mx) ** 2, 0);
     trend = sxx ? yrs.reduce((t, p) => t + (p[0] - mx) * (p[1] - my), 0) / sxx : null;
   }
-  const dug = /dug/i.test(s.type || '');
+  const dug = /dug/i.test(s.type || ''), known = !!s.type; // the national (CGWB) records do not say the kind of well
   // A dug well that is dry reads (about) its own depth: the water was at least that deep.
   const dry = dug && s.depth ? win(36, 0).filter(v => v >= s.depth - 0.3).length : 0;
   return {
     latest, high: median(hi), low: median(lo), deep5: five.length ? Math.max(...five) : null,
-    trend, dug, dry, recent: !!latest && latest.m >= lastM - 18,
+    trend, dug, known, dry, recent: !!latest && latest.m >= lastM - (s.src === 'q' ? 72 : 60),
   };
 }
 
@@ -108,7 +129,7 @@ export const isHardRock = rock => HARD.test(rock || '');
 
 export const SCALE = [[3, '#1e40af'], [6, '#2563eb'], [10, '#0891b2'], [20, '#ca8a04'], [40, '#ea580c'], [Infinity, '#dc2626']];
 export const levelColor = v => (v == null ? '#9ca3af' : SCALE.find(([t]) => v <= t)[1]);
-const stationColor = s => (s.latest && s.latest.m >= D.lastM - 6 ? levelColor(s.latest.v) : '#9ca3af');
+const stationColor = s => (s.latest && s.latest.m >= LAST - 6 ? levelColor(s.latest.v) : '#9ca3af');
 
 export function gwLegendHtml() {
   let lo = 0;
@@ -118,24 +139,28 @@ export function gwLegendHtml() {
     return `<div class="gw-key"><span style="background:${c}"></span>${label}</div>`;
   });
   return `<div class="gw-scale">${rows.join('')}<div class="gw-key"><span style="background:#9ca3af"></span>no recent reading</div></div>
-    <p class="note">Each dot is a government observation well. Colour = how far below ground the water stood at the latest reading${D ? ` (${monthName(D.lastM)})` : ''}. <b>Dark ring</b> = borewell, where water often stands much deeper than in open wells (white ring). Tap a dot for its 6-year record.</p>`;
+    <p class="note">Each dot is a government observation well. Colour = how far below ground the water stood at the latest reading${LAST ? ` (${monthName(LAST)})` : ''}. <b>Dark ring</b> = borewell, where water often stands much deeper than in open wells (white ring). Tap a dot for its 6-year record.</p>`;
 }
 
 /* ---------- Map layer ---------- */
 export function gwLayer() {
   const renderer = L.canvas({ padding: 0.4 });
-  const lg = L.layerGroup([], { attribution: 'Water levels © TN SW&GW Dept / NWDP' });
-  let built = false, op = 1;
+  const lg = L.layerGroup([], { attribution: 'Water levels © CGWB & state ground water depts / NWDP' });
+  let op = 1, busy = false;
+  const have = new Set();
   const radius = () => { const z = map.getZoom(); return z < 9 ? 3.5 : z < 12 ? 5 : z < 15 ? 7 : 9; };
   const resize = () => { const r = radius(); lg.eachLayer(m => m.setRadius(r)); };
-  lg.on('add', async () => {
-    map.on('zoomend', resize);
-    if (built) return;
-    built = true;
+  const fill = async () => {
+    if (busy || !map.hasLayer(lg)) return;
+    if (map.getZoom() < 7) { toast('Zoom in to see government wells', 2500); return; }
+    busy = true;
     try {
       await refreshUnit();
-      const d = await loadStations();
+      const b = map.getBounds(), d = await stationsIn(b.getSouth(), b.getWest(), b.getNorth(), b.getEast());
       for (const s of d.stations) {
+        const id = `${s.src}${s.code}${s.lat}`;
+        if (have.has(id)) continue;
+        have.add(id);
         const m = L.circleMarker([s.lat, s.lon], { renderer, radius: radius(), color: s.dug ? '#fff' : '#111827', weight: s.dug ? 1.5 : 2, opacity: op, fillColor: stationColor(s), fillOpacity: op });
         m.on('click', e => {
           L.DomEvent.stopPropagation(e);
@@ -144,9 +169,11 @@ export function gwLayer() {
         });
         lg.addLayer(m);
       }
-    } catch (e) { built = false; toast(e.message, 3500); }
-  });
-  lg.on('remove', () => map.off('zoomend', resize));
+    } catch (e) { toast(e.message, 3500); }
+    busy = false;
+  };
+  lg.on('add', () => { map.on('zoomend', resize); map.on('moveend', fill); fill(); });
+  lg.on('remove', () => { map.off('zoomend', resize); map.off('moveend', fill); });
   lg.setOpacity = v => { op = v; lg.eachLayer(m => m.setStyle({ opacity: v, fillOpacity: v })); return lg; };
   return lg;
 }
@@ -169,10 +196,10 @@ export async function showStation(s) {
         <dt>Driest month, 5 yrs</dt><dd>${fmtDepth(s.deep5)}</dd>
         <dt>Trend</dt><dd>${trendText(s.trend)}</dd>
         ${s.dry ? `<dt>Went dry</dt><dd>${s.dry} month${s.dry > 1 ? 's' : ''} in the last 3 years</dd>` : ''}
-        <dt>Readings</dt><dd>${s.src === 't' ? 'Automatic sensor, monthly' : 'Manual, monthly'}</dd>
+        <dt>Readings</dt><dd>${s.src === 't' ? 'Automatic sensor, monthly' : s.src === 'q' ? 'Manual, 4 times a year (CGWB)' : 'Manual, monthly'}</dd>
         <dt>Lat, Lon</dt><dd class="mono">${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</dd>
       </dl>
-      <p class="note">Depth to water = how far below ground the water stood in this government well. “After rains” and “summer” are the typical shallowest and deepest levels of the last 3 years. Source: Tamil Nadu SW&GW Department via the National Water Data Portal.</p>`,
+      <p class="note">Depth to water = how far below ground the water stood in this government well. “After rains” and “summer” are the typical shallowest and deepest levels of the last 3 years. Source: Central Ground Water Board or the state ground water department, via the National Water Data Portal.</p>`,
     foot: `<button class="btn" data-a="maps">${icon('pin')} Google Maps</button><button class="btn water" data-a="profile">${icon('drop')} Depth profile here</button>`,
   });
   $('[data-a="maps"]', pn.el).onclick = () => window.open(`https://www.google.com/maps?q=${s.lat},${s.lon}`, '_blank');
@@ -214,7 +241,7 @@ function chartSvg(s) {
  */
 function blend(near, lastM, within) {
   const picks = near.filter(x => x.d <= Math.max(within, near[0].d * 2.5)).slice(0, 4);
-  const wt = p => 1 / Math.max(p.d, 300) ** 2;
+  const wt = p => (p.s.latest && p.s.latest.m < lastM - 24 ? 0.5 : 1) / Math.max(p.d, 300) ** 2; // readings over 2 years old count half
   const wavg = (get, list = picks) => {
     let t = 0, w = 0;
     for (const p of list) { const v = get(p.s); if (v == null) continue; t += v * wt(p); w += wt(p); }
@@ -222,7 +249,7 @@ function blend(near, lastM, within) {
   };
   const high = wavg(s => s.high), low = Math.max(wavg(s => s.low), high);
   const fresh = picks.filter(p => p.s.latest && p.s.latest.m >= lastM - 2);
-  const bores = picks.filter(p => p.s.depth && !p.s.dug).map(p => p.s.depth);
+  const bores = picks.filter(p => p.s.depth && p.s.known && !p.s.dug).map(p => p.s.depth);
   const any = picks.map(p => p.s.depth || 0);
   const within8 = picks.filter(p => p.d <= 8000).length;
   return {
@@ -236,14 +263,14 @@ function blend(near, lastM, within) {
 
 /**
  * Water levels at a point from the nearest recent government wells (within 15 km); null if there are none.
- * Hard-rock Tamil Nadu has two layers of water: open (dug) wells show the shallow water table in the weathered
+ * Hard rock has two layers of water: open (dug) wells show the shallow water table in the weathered
  * rock, while borewells draw on cracks deeper down, where water often stands far lower. When both kinds of
  * well are near, each layer is blended from its own kind: the top-level fields describe the open wells and
  * `deep` the borewells (`layered` true). Otherwise all nearby wells are blended together.
  */
 export async function estimateAt(lat, lon) {
   await refreshUnit();
-  const d = await loadStations();
+  const d = await stationsNear(lat, lon);
   const near = [];
   for (const s of d.stations) {
     if (!s.recent || s.high == null) continue;
@@ -252,25 +279,26 @@ export async function estimateAt(lat, lon) {
   }
   if (!near.length) return null;
   near.sort((a, b) => a.d - b.d);
-  const dugN = near.filter(x => x.s.dug), boreN = near.filter(x => !x.s.dug);
+  // The month of the newest reading here: the national readings alone end about two years ago
+  const lastM = Math.max(...near.map(x => x.s.latest.m));
+  const boreN = near.filter(x => x.s.known && !x.s.dug), dugN = near.filter(x => !boreN.includes(x));
   const layered = !!(dugN.length && boreN.length && dugN[0].d <= Math.max(8000, near[0].d * 2));
-  const top = blend(layered ? dugN : near, d.lastM, 6000);
+  const top = blend(layered ? dugN : near, lastM, 6000);
   let deep = null;
-  if (layered) { const b = blend(boreN, d.lastM, 8000); deep = { ...b, reach: Math.max(b.reach || 0, b.deep5) }; }
+  if (layered) { const b = blend(boreN, lastM, 8000); deep = { ...b, reach: Math.max(b.reach || 0, b.deep5) }; }
   const mode = key => {
     const c = {};
     for (const p of [...top.picks, ...(deep?.picks || [])]) if (p.s[key]) c[p.s[key]] = (c[p.s[key]] || 0) + 1 / Math.max(p.d, 300) ** 2;
     return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
   };
-  return { lat, lon, lastM: d.lastM, ...top, layered, deep, rock: mode('rock'), aq: mode('aq'), dryDug: top.picks.filter(p => p.s.dry).length };
+  return { lat, lon, lastM, ...top, layered, deep, rock: mode('rock'), aq: mode('aq'), dryDug: top.picks.filter(p => p.s.dry).length };
 }
 
 /** A quick function giving the summer water level (m) anywhere: the same blend as `estimateAt`, for drawing a map. */
-let bins = null;
-export async function summerLevels() {
+export async function summerLevels(s, w, n, e) {
   await refreshUnit();
-  const d = await loadStations(), B = 0.15;
-  if (!bins) { bins = new Map(); for (const s of d.stations) if (s.recent && s.high != null) { const k = `${Math.floor(s.lon / B)},${Math.floor(s.lat / B)}`; if (!bins.has(k)) bins.set(k, []); bins.get(k).push(s); } }
+  const d = await stationsIn(s - 0.15, w - 0.15, n + 0.15, e + 0.15), B = 0.15, bins = new Map();
+  for (const s of d.stations) if (s.recent && s.high != null) { const k = `${Math.floor(s.lon / B)},${Math.floor(s.lat / B)}`; if (!bins.has(k)) bins.set(k, []); bins.get(k).push(s); }
   const near = (lat, lon) => {
     const out = [], x = Math.floor(lon / B), y = Math.floor(lat / B), kx = 111320 * Math.cos((lat * Math.PI) / 180);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const s of bins.get(`${x + i},${y + j}`) || []) { const m = Math.hypot((s.lon - lon) * kx, (s.lat - lat) * 110600); if (m <= SEARCH_M) out.push({ s, d: m }); }
@@ -279,7 +307,7 @@ export async function summerLevels() {
   const at = (lat, lon) => {
     const n = near(lat, lon);
     if (!n.length) return null;
-    const dug = n.filter(p => p.s.dug), use = dug.length && dug.length < n.length && dug[0].d <= Math.max(8000, n[0].d * 2) ? dug : n;
+    const dug = n.filter(p => !p.s.known || p.s.dug), use = dug.length && dug.length < n.length && dug[0].d <= Math.max(8000, n[0].d * 2) ? dug : n;
     return blend(use, d.lastM, 6000).low;
   };
   return { at, stations: d.stations.filter(s => s.recent && s.low != null) };

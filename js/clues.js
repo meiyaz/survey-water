@@ -4,14 +4,16 @@
 //                       Land that stays green then is being fed by water from below or from nearby wells.
 //   2. Crack lines    – fractures and faults mapped by ISRO (Bhuvan lineaments, 1:50,000).
 //   3. Lie of the land – how low the ground is, and how much land drains toward it (SRTM, ~30 m).
-//   4. Landform       – how deeply the rock is weathered (TNGIS geomorphology, 1:50,000).
+//   4. Landform       – how deeply the rock is weathered (TNGIS geomorphology in Tamil Nadu; elsewhere the
+//                       landform from Bhuvan's national map, 1:50,000, which does not give the weathering depth).
 // How far to trust it: tested on 289 government open wells in hard rock. Where the land around was in the greenest
 // third, the summer level was typically 6.0 m down, against 8.6 m in the driest third (rank correlation -0.32). It
 // also explained a little of what the nearest wells could not (-0.15, p = 0.009). Ground shape and crack lines did
 // not predict the water LEVEL in 5,070 wells, so levels are never adjusted by them; they count here only toward how
 // much a bore may yield, at modest weight. This is a chance, never a promise of water.
 import { demSampler, blur, fillHollows, route } from './flowmap.js';
-import { TNGIS_WMS, LYR, wfs, landformAt, prospectFromLandform } from './sources.js';
+import { TNGIS_WMS, BHUVAN2_WMS, LYR, wfs, landformAt, prospectFromLandform, inTN, osmWater } from './sources.js';
+import { LINEAMENT, LANDFORM, statesFor } from './states.js';
 import { makeLocal, pointInRing, distPointSeg, fmtDist } from './geo.js';
 import { db } from './db.js';
 
@@ -84,8 +86,10 @@ const ndviOf = v => (v / 255) * 1.1 - 0.2;
 // Only lines that can carry water count; ridge and shoreline lines do not. A dyke is a wall of rock that holds water back.
 const KINDS = [[/fault|shear/i, 'fault', 1], [/joint|fracture/i, 'crack', 1], [/drainage/i, 'stream crack', 0.6], [/dyke/i, 'dyke', 0]];
 async function crackLines(b) {
+  const layers = statesFor(LINEAMENT, b.w - 0.02, b.s - 0.02, b.e + 0.02, b.n + 0.02).map(k => `lineament:${k}_LN50K_0506`).join(',');
+  if (!layers) return []; // outside India: no crack-line map
   const p = new URLSearchParams({
-    SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetFeatureInfo', LAYERS: 'lineament:TN_LN50K_0506', QUERY_LAYERS: 'lineament:TN_LN50K_0506', STYLES: '', SRS: 'EPSG:4326',
+    SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetFeatureInfo', LAYERS: layers, QUERY_LAYERS: layers, STYLES: '', SRS: 'EPSG:4326',
     // The server lets a query reach only so many pixels from the point asked, so a tiny 21-pixel picture is used:
     // then that reach covers the square and the land around it (a 101-pixel one missed about 5 lines in 6)
     BBOX: [b.w - 0.02, b.s - 0.02, b.e + 0.02, b.n + 0.02].map(v => v.toFixed(4)).join(','), WIDTH: 21, HEIGHT: 21, X: 10, Y: 10, BUFFER: 72, FEATURE_COUNT: 1000, INFO_FORMAT: 'application/json',
@@ -112,11 +116,14 @@ async function terrain(b) {
 /* ---------- 4. Landform ---------- */
 /** The landform map as a picture: each colour is one kind of landform, and one point of each colour is asked its name. */
 async function landforms(b) {
-  const N = 110, [x0, y0, x1, y1] = [b.w, b.s, b.e, b.n];
-  const d = await retry(() => pixels(`${TNGIS_WMS}?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=${LYR.geomorph}&STYLES=&SRS=EPSG:4326&BBOX=${x0},${y0},${x1},${y1}&WIDTH=${N}&HEIGHT=${N}&FORMAT=image/png&TRANSPARENT=true`), 2);
+  const N = 110, [x0, y0, x1, y1] = [b.w, b.s, b.e, b.n], mid = [(y0 + y1) / 2, (x0 + x1) / 2];
+  // Tamil Nadu's own map also says how deep the rock is weathered; elsewhere the national map of each state
+  const tn = inTN(...mid), layers = tn ? LYR.geomorph : statesFor(LANDFORM, x0, y0, x1, y1).map(k => `geomorphology:${k}_GM50K_0506`).join(',');
+  if (!layers) return { idx: new Uint8Array(N * N).fill(255), N, names: [] }; // outside India: there is no map to wait for
+  const d = await retry(() => pixels(`${tn ? TNGIS_WMS : BHUVAN2_WMS}?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=${layers}&STYLES=&SRS=EPSG:4326&BBOX=${x0},${y0},${x1},${y1}&WIDTH=${N}&HEIGHT=${N}&FORMAT=image/png&TRANSPARENT=true`), 2);
   const cnt = {}, key = i => (d[i * 4 + 3] < 200 ? '' : `${d[i * 4]},${d[i * 4 + 1]},${d[i * 4 + 2]}`);
   for (let i = 0; i < N * N; i++) { const k = key(i); if (k) (cnt[k] ||= []).push(i); }
-  const main = Object.entries(cnt).filter(([, l]) => l.length > N * N * 0.004).sort((a, c) => c[1].length - a[1].length).slice(0, 6);
+  const main = Object.entries(cnt).filter(([, l]) => l.length > N * N * 0.004).sort((a, c) => c[1].length - a[1].length).slice(0, tn ? 6 : 8);
   const names = await Promise.all(main.map(async ([k, list]) => {
     // The pixel deepest inside this colour, so a boundary cannot give the neighbour's name
     const same = (i, r) => { const x = i % N, y = (i / N) | 0; return [[r, 0], [-r, 0], [0, r], [0, -r]].every(([p, q]) => x + p >= 0 && x + p < N && y + q >= 0 && y + q < N && key((y + q) * N + x + p) === k); };
@@ -127,8 +134,8 @@ async function landforms(b) {
   }));
   const idx = new Uint8Array(N * N).fill(255);
   main.forEach(([, list], m) => { if (names[m]) for (const i of list) idx[i] = m; });
-  // Pixels on the lines between two landforms take the nearest named one
-  for (let pass = 0; pass < 4; pass++) { const was = idx.slice(); for (let i = 0; i < N * N; i++) if (was[i] === 255) { const x = i % N, y = (i / N) | 0; for (const [p, q] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (x + p >= 0 && x + p < N && y + q >= 0 && y + q < N && was[(y + q) * N + x + p] !== 255) { idx[i] = was[(y + q) * N + x + p]; break; } } }
+  // Pixels on the lines between two landforms, and in the hatching of the national map, take the nearest named one
+  for (let pass = 0; pass < (tn ? 4 : 40) && idx.includes(255); pass++) { const was = idx.slice(); for (let i = 0; i < N * N; i++) if (was[i] === 255) { const x = i % N, y = (i / N) | 0; for (const [p, q] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (x + p >= 0 && x + p < N && y + q >= 0 && y + q < N && was[(y + q) * N + x + p] !== 255) { idx[i] = was[(y + q) * N + x + p]; break; } } }
   if (!names.some(Boolean)) throw new Error('Landform map not available');
   return { idx, N, names };
 }
@@ -147,20 +154,20 @@ export function clueTile(x, y) {
   if (!live.has(k)) {
     const p = (async () => {
       const b = tileBox(x, y), old = await db.get('kv', k).catch(() => null), fresh = old && Date.now() - old.t < KEEP ? old : null;
-      if (old && old.lv !== 2) { delete old.lines; if (fresh) delete fresh.lines; } // kept before crack lines were read in full
+      if (old && old.lv !== 3) { delete old.lines; if (fresh) delete fresh.lines; } // kept before crack lines were read in full
       // The landform and crack servers can be slow: after a few seconds the rest goes ahead, and a late answer is kept for next time
       const part = (name, fn) => {
         if (fresh?.[name]) return Promise.resolve(fresh[name]);
         const job = fn(b);
         return within(name === 'green' ? 45000 : 8000, job).catch(err => {
-          job.then(async v => { const rec = await db.get('kv', k); const old2 = name === 'lines' && rec?.lv !== 2; if (rec && (!rec[name] || old2)) { await db.put('kv', { ...rec, [name]: v, ...(name === 'lines' ? { lv: 2 } : {}) }, k); live.delete(k); } }).catch(() => {});
+          job.then(async v => { const rec = await db.get('kv', k); const old2 = name === 'lines' && rec?.lv !== 3; if (rec && (!rec[name] || old2)) { await db.put('kv', { ...rec, [name]: v, ...(name === 'lines' ? { lv: 3 } : {}) }, k); live.delete(k); } }).catch(() => {});
           console.warn(name, err.message);
           return old?.[name] || null;
         });
       };
       const [green, lines, forms, ter] = await Promise.all([part('green', summerGreen), part('lines', crackLines), part('forms', landforms), terrain(b).catch(err => { console.warn('terrain', err.message); return null; })]);
       if (!green && !ter) throw new Error(navigator.onLine ? 'The satellite and ground-height servers did not answer' : 'This area needs internet the first time');
-      if (green && (!fresh || ['green', 'lines', 'forms'].some(n => !fresh[n] && ({ green, lines, forms })[n]))) remember(k, { t: fresh?.t || Date.now(), lv: 2, green, lines, forms }).catch(() => {});
+      if (green && (!fresh || ['green', 'lines', 'forms'].some(n => !fresh[n] && ({ green, lines, forms })[n]))) remember(k, { t: fresh?.t || Date.now(), lv: 3, green, lines, forms }).catch(() => {});
       return build(x, y, b, { green, lines, forms, ter });
     })();
     live.set(k, p);
@@ -179,9 +186,15 @@ export function hydroTile(x, y) {
       const old = await db.get('kv', k).catch(() => null);
       if (old && Date.now() - old.t < KEEP) return old;
       const b = tileBox(x, y), bbox = [b.w - 0.01, b.s - 0.01, b.e + 0.01, b.n + 0.01], thin = c => (typeof c[0] === 'number' ? [+c[0].toFixed(5), +c[1].toFixed(5)] : c.map(thin));
-      const [s, t] = await Promise.all([LYR.drainage, LYR.waterbody].map(l => wfs(l, { bbox, max: 500, props: ['the_geom'] }).catch(() => wfs(l, { bbox, max: 500 }))));
-      const rec = { t: Date.now(), streams: s, tanks: t };
-      for (const n of ['streams', 'tanks']) rec[n] = rec[n].filter(f => f.geometry).map(f => ({ type: f.geometry.type, coordinates: thin(f.geometry.coordinates) }));
+      let rec;
+      if (inTN((b.s + b.n) / 2, (b.w + b.e) / 2)) {
+        const [s, t] = await Promise.all([LYR.drainage, LYR.waterbody].map(l => wfs(l, { bbox, max: 500, props: ['the_geom'] }).catch(() => wfs(l, { bbox, max: 500 }))));
+        rec = { t: Date.now(), streams: s, tanks: t };
+        for (const n of ['streams', 'tanks']) rec[n] = rec[n].filter(f => f.geometry).map(f => ({ type: f.geometry.type, coordinates: thin(f.geometry.coordinates) }));
+      } else { // OpenStreetMap: fewer small streams than the state map
+        const o = await osmWater(bbox);
+        rec = { t: Date.now(), streams: o.streams.map(({ type, coordinates }) => ({ type, coordinates })), tanks: o.tanks.map(({ type, coordinates }) => ({ type, coordinates })) };
+      }
       remember(k, rec).catch(() => {});
       return rec;
     })();

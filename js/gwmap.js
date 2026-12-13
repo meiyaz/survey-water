@@ -55,7 +55,8 @@ export function gwMapLayer() {
   async function levels(my) {
     key('depth');
     let lv;
-    try { lv = await summerLevels(); } catch { return key('depth', 'offline'); }
+    const bb = map.getBounds();
+    try { lv = await summerLevels(bb.getSouth(), bb.getWest(), bb.getNorth(), bb.getEast()); } catch (err) { return key('depth', /zoom/i.test(err.message) ? 'zoom' : 'offline'); }
     if (my !== seq || !map.hasLayer(grp)) return;
     const size = map.getSize(), STEP = 9, W = Math.ceil(size.x / STEP), H = Math.ceil(size.y / STEP), c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d');
@@ -80,7 +81,7 @@ export function gwMapLayer() {
 }
 
 /* ---------- The key on the map ---------- */
-const NOTE = { busy: 'Reading satellite images…', fail: 'Not available now. Move the map to try again.', offline: 'Needs internet the first time' };
+const NOTE = { busy: 'Reading satellite images…', fail: 'Not available now. Move the map to try again.', offline: 'Needs internet the first time', zoom: 'Zoom in to see water depth' };
 function key(what, state = '') {
   const el = $('#gwKey');
   if (!what) { el.hidden = true; return; }
@@ -100,7 +101,7 @@ function openKey() {
   const rows = SCALE.map(([t, c]) => { const a = fmtDepth(lo), z = fmtDepth(t); const lab = t === Infinity ? `deeper than ${a}` : lo === 0 ? `up to ${z}` : `${a} to ${z}`; lo = t; return `<div class="gw-key"><span style="background:${c}"></span>${lab}</div>`; }).join('');
   const p = popover(`<h3>Groundwater map</h3>
     <div class="section-title">Zoomed in: chance of a good bore</div>${fieldLegend()}
-    <p class="small">Compared with farm land across Tamil Nadu. It joins four things: how green each field stays in summer (satellite, 10 m), crack lines in the rock, how the ground lies, and how deeply the rock is weathered.</p>
+    <p class="small">Compared with typical farm land. It joins four things: how green each field stays in summer (satellite, 10 m), crack lines in the rock, how the ground lies, and how deeply the rock is weathered.</p>
     <p class="small muted">Checked against 289 government open wells: around the greenest third, water stood at about ${fmtDepth(6)} in summer, against ${fmtDepth(8.6)} around the driest third. That is a real but modest link, so read this as a better or poorer chance, not a promise.</p>
     <div class="section-title">Zoomed out: water depth in summer</div><div class="gw-scale">${rows}</div>
     <p class="small muted">From about 5,000 government wells. Fields next to each other share nearly the same water depth. What changes from field to field is how much a bore gives.</p>

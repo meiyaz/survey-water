@@ -1,7 +1,8 @@
 // Weather for the water tools: rain, crop water use (ET0) and temperature from Open-Meteo, the last 11 years of
 // rain from its archive, and usual sunshine by month from NASA POWER. Positions are rounded to 2 decimals (about
-// 1 km) before they are sent. Answers are kept on the phone; with no signal and nothing kept, usual values for
-// inland Tamil Nadu are used instead (`typical: true`), so a tool can always give an answer.
+// 1 km) before they are sent. Answers are kept on the phone, with the usual month values of the place (from 5 years
+// of its archive); with no signal and nothing kept for the place, usual values of inland South India are used
+// instead (`typical: true`, `place: false`), so a tool can always give an answer.
 import { db } from './db.js';
 
 const H = 3600e3;
@@ -14,6 +15,19 @@ export const USUAL = {
 };
 const iso = t => new Date(t + 5.5 * H).toISOString().slice(0, 10); // the date in India
 const r2 = v => (Math.round(v * 100) / 100).toFixed(2);
+
+/** Usual rain, crop water use and heat of each month at a place, from the last 5 years of its archive; kept a year. */
+async function usualHere(lat, lon) {
+  const end = Date.now() - 6 * 24 * H;
+  const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${r2(lat)}&longitude=${r2(lon)}&start_date=${iso(end - 5 * 365 * 24 * H)}&end_date=${iso(end)}&daily=precipitation_sum,et0_fao_evapotranspiration,temperature_2m_max&timezone=Asia%2FKolkata`;
+  const k = await kept('usual', lat, lon, 365 * 24 * H, url, ({ daily: d }) => {
+    const by = Array.from({ length: 12 }, () => ({ rain: 0, et0: 0, tmax: 0, n: 0 }));
+    d.time.forEach((t, i) => { const b = by[+t.slice(5, 7) - 1]; if (d.et0_fao_evapotranspiration[i] == null) return; b.rain += d.precipitation_sum[i] || 0; b.et0 += d.et0_fao_evapotranspiration[i]; b.tmax += d.temperature_2m_max[i] ?? 0; b.n++; });
+    if (by.some(b => b.n < 60)) throw new Error('too few days');
+    return { rain: by.map(b => (b.rain / b.n) * 30.4), et0: by.map(b => b.et0 / b.n), tmax: by.map(b => b.tmax / b.n) };
+  });
+  return k?.v || null;
+}
 
 /** Fetch through a copy kept on the phone: used as is while younger than `maxAge`, and at any age when there is no signal. */
 async function kept(name, lat, lon, maxAge, url, shape) {
@@ -37,11 +51,13 @@ export async function forecast(lat, lon) {
     date, rain: d.precipitation_sum[i] ?? 0, prob: d.precipitation_probability_max?.[i] ?? null, et0: d.et0_fao_evapotranspiration[i], tmax: d.temperature_2m_max[i],
   })).filter(x => x.et0 != null));
   const now = k ? k.v.findIndex(x => x.date === today) : -1;
+  const here = usualHere(lat, lon).catch(() => null); // kept for a day with no signal
   if (now >= 7 && k.v.length - now >= 3) return { days: k.v, now, t: k.t, typical: false };
+  const u = (await here) || USUAL;
   return {
-    typical: true, t: null, now: 14, days: Array.from({ length: 21 }, (_, i) => {
+    typical: true, place: u !== USUAL, t: null, now: 14, days: Array.from({ length: 21 }, (_, i) => {
       const date = iso(Date.now() + (i - 14) * 24 * H), m = +date.slice(5, 7) - 1;
-      return { date, rain: USUAL.rain[m] / 30.4, prob: null, et0: USUAL.et0[m], tmax: USUAL.tmax[m] };
+      return { date, rain: u.rain[m] / 30.4, prob: null, et0: u.et0[m], tmax: u.tmax[m] };
     }),
   };
 }
