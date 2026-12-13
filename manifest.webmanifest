@@ -1,7 +1,7 @@
 {
   "name": "LandWell – Groundwater for your land",
   "short_name": "LandWell",
-  "description": "Tap your land to see its groundwater field by field, the best borewell points, likely depth and cost. For Tamil Nadu.",
+  "description": "Tap your land to see its groundwater field by field, the best borewell points, likely depth and cost. Government well data for all of India.",
   "id": "./",
   "start_url": "./?source=pwa",
   "scope": "./",

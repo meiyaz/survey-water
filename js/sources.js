@@ -1,11 +1,21 @@
 // Public map services used by the app (no login, CORS-enabled where we fetch JSON).
 //  - TNGIS (Tamil Nadu Geographic Information System) GeoServer: cadastral parcels, villages, thematic layers.
-//  - NRSC Bhuvan: Ground Water Prospects map (displayed as image tiles + official legend).
+//    Tamil Nadu only: elsewhere the app works without land records.
+//  - NRSC Bhuvan: landform and crack-line maps of every state (1:50,000); Ground Water Prospects map (image tiles).
+//  - OpenStreetMap (Overpass): streams and tanks outside Tamil Nadu.
+//  - Macrostrat: the world geology map, for the kind of rock where no government well says.
 import { latLngToMerc, mercToLonLat, distanceToGeometry } from './geo.js';
+import { DISTRICTS } from './districts.js';
+import { LANDFORM, PROSPECTS, statesFor } from './states.js';
 
 export const TNGIS_WMS = 'https://tngis.tn.gov.in/app/wms';
 export const TNGIS_WFS = 'https://tngis.tn.gov.in/app/wfs';
 export const BHUVAN_WMS = 'https://bhuvan-vec1.nrsc.gov.in/bhuvan/wms';
+export const BHUVAN2_WMS = 'https://bhuvan-vec2.nrsc.gov.in/bhuvan/wms'; // allows reading from the page (CORS)
+const OVERPASS = ['https://overpass-api.de/api/interpreter']; // often busy: the app does without it then
+
+/** Roughly inside Tamil Nadu, where the TNGIS land records are (a district's box: also a strip of the neighbours). */
+export const inTN = (lat, lon) => DISTRICTS.some(d => { const [w, s, e, n] = d.bbox; return lon >= w && lon <= e && lat >= s && lat <= n; });
 
 export const LYR = {
   parcel: 'cadastral_analysis:fmb_ulpin',
@@ -16,8 +26,8 @@ export const LYR = {
   slope: 'generic_viewer:tn_slope',
   drainage: 'generic_viewer:drainage',
   waterbody: 'tngis_basemap:basemap_all_water_bodies',
-  // Ground water prospects (Bhuvan / Rajiv Gandhi National Drinking Water Mission), TN + neighbours
-  gwp: 'gw:TN_LGEOM,gw:PY_LGEOM,gw:KL_LGEOM,gw:KA_LGEOM,gw:AP_LGEOM',
+  // Ground water prospects (Bhuvan / Rajiv Gandhi National Drinking Water Mission), every state that has one
+  gwp: Object.keys(PROSPECTS).map(k => `gw:${k}_LGEOM`).join(','),
 };
 export const GWP_LEGEND = `${BHUVAN_WMS}?REQUEST=GetLegendGraphic&VERSION=1.0.0&FORMAT=image/png&LAYER=gw:TN_LGEOM`;
 
@@ -126,11 +136,13 @@ const safeCode = s => String(s).replace(/[^0-9A-Za-z/\-]/g, '');
 /* ---------- Land records ---------- */
 
 export async function parcelAt(lat, lon) {
+  if (!inTN(lat, lon)) return null;
   const [f] = await featureInfo(LYR.parcel, lat, lon, { half: 15 });
   return f || null;
 }
 
 export async function villageAt(lat, lon) {
+  if (!inTN(lat, lon)) return null;
   const [f] = await featureInfo(LYR.village, lat, lon, { half: 15 });
   if (!f) return null;
   const p = f.properties;
@@ -170,23 +182,69 @@ function nearest(feats, lat, lon, nameFn) {
   return best;
 }
 
-/** Landform at a point. Names only: one landform's outline can be 17 MB. */
-export const landformAt = (lat, lon) => featureInfo(LYR.geomorph, lat, lon, { props: ['descr_l1', 'descr_l2', 'descr_l3', 'descr_l4', 'descr_l5'] }).then(([f]) => f?.properties || null);
+/** Landform at a point. Names only: one landform's outline can be 17 MB. Tamil Nadu's map also says how deep
+ *  the rock is weathered; elsewhere the national map (Bhuvan, 1:50,000) gives the landform only. */
+export async function landformAt(lat, lon) {
+  if (inTN(lat, lon)) {
+    const f = await featureInfo(LYR.geomorph, lat, lon, { props: ['descr_l1', 'descr_l2', 'descr_l3', 'descr_l4', 'descr_l5'] }).then(([x]) => x?.properties).catch(() => null);
+    if (f) return f;
+  }
+  return bhuvanLandform(lat, lon);
+}
+/** The Bhuvan landform map's description at a point, as {descr_l1: origin, descr_l2: landform}, or null. */
+async function bhuvanLandform(lat, lon) {
+  for (const k of statesFor(LANDFORM, lon, lat)) { // near a border two states' boxes overlap
+    const l = `geomorphology:${k}_GM50K_0506`, d = 0.0005;
+    const p = new URLSearchParams({ SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetFeatureInfo', LAYERS: l, QUERY_LAYERS: l, STYLES: '', SRS: 'EPSG:4326',
+      BBOX: [lon - d, lat - d, lon + d, lat + d].map(v => v.toFixed(5)).join(','), WIDTH: '3', HEIGHT: '3', X: '1', Y: '1', FEATURE_COUNT: '1', INFO_FORMAT: 'application/json', propertyName: 'Des' });
+    const des = (await getJSON(`${BHUVAN2_WMS}?${p}`)).features?.[0]?.properties?.Des;
+    if (des) { const [origin, ...rest] = des.split('-'); return { descr_l1: origin.trim(), descr_l2: rest.join(' – ').trim() }; }
+  }
+  return null;
+}
 
-/** The soil map's description of the soil here, or null. */
-export const soilAt = (lat, lon) => featureInfo(LYR.soil, lat, lon, { props: ['descriptio'] }).then(([f]) => f?.properties?.descriptio || null);
+/** The soil map's description of the soil here, or null (Tamil Nadu only). */
+export const soilAt = (lat, lon) => (inTN(lat, lon) ? featureInfo(LYR.soil, lat, lon, { props: ['descriptio'] }).then(([f]) => f?.properties?.descriptio || null) : Promise.resolve(null));
+
+/** The kind of rock from the world geology map (coarse: tens of km), {name, lith}, or null. */
+export async function rockAt(lat, lon) {
+  const j = await getJSON(`https://macrostrat.org/api/v2/geologic_units/map?lat=${lat.toFixed(2)}&lng=${lon.toFixed(2)}&scale=tiny`, { tries: 2, total: 15000 });
+  const d = j.success?.data?.[0];
+  return d ? { name: d.name, lith: d.lith } : null;
+}
+
+/** Streams and tanks in a box [w, s, e, n] from OpenStreetMap: {streams, tanks} of {type, coordinates, name}. */
+export async function osmWater([w, s, e, n]) {
+  const bb = `${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)}`;
+  const q = `[out:json][timeout:25];(way["waterway"~"^(river|stream|canal|drain|ditch|brook)$"](${bb});way["natural"="water"](${bb});way["landuse"="reservoir"](${bb}););out geom(${bb});`; // big lakes drawn as relations are left out: slow to fetch
+  let j = null;
+  for (const url of OVERPASS) { // a busy server answers with an error page: try the next
+    j = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(10000) })
+      .then(r => (r.ok ? r.text() : '')).then(t => (t.trimStart().startsWith('{') ? JSON.parse(t) : null)).catch(() => null);
+    if (j?.elements) break;
+  }
+  if (!j?.elements) throw new Error('The stream map server did not answer');
+  const streams = [], tanks = [], line = g => g.map(p => [+p.lon.toFixed(5), +p.lat.toFixed(5)]);
+  for (const el of j.elements) {
+    const name = el.tags?.name || '';
+    if (el.type === 'way' && el.geometry?.length > 1) (el.tags?.waterway ? streams : tanks).push(el.tags?.waterway ? { type: 'LineString', coordinates: line(el.geometry), name } : { type: 'Polygon', coordinates: [line(el.geometry)], name });
+  }
+  return { streams, tanks };
+}
 
 export async function siteContext(lat, lon) {
-  const box = (d) => [lon - d, lat - d, lon + d, lat + d];
+  const box = (d) => [lon - d, lat - d, lon + d, lat + d], tn = inTN(lat, lon);
+  const osm = tn ? null : osmWater(box(0.025)).then(o => ({ streams: o.streams.map(g => ({ geometry: g, properties: { name: g.name } })), tanks: o.tanks.map(g => ({ geometry: g, properties: { name: g.name } })) }));
+  const ground = groundAt(lat, lon);
   const tasks = {
     geomorph: landformAt(lat, lon),
     soil: soilAt(lat, lon).then(descriptio => (descriptio ? { descriptio } : null)),
-    elevation: featureInfo(LYR.elevation, lat, lon).then(([f]) => f?.properties?.GRAY_INDEX ?? null),
-    slope: featureInfo(LYR.slope, lat, lon).then(([f]) => f?.properties?.GRAY_INDEX ?? null),
-    drainage: wfs(LYR.drainage, { bbox: box(0.012), max: 300 }).then(fs =>
-      nearest(fs, lat, lon, p => p.feature_na || p.discr || 'Stream')),
-    water: wfs(LYR.waterbody, { bbox: box(0.025), max: 200 }).then(fs =>
-      nearest(fs, lat, lon, p => clean(p.water_body_name) || 'Water body')),
+    elevation: ground.then(g => g.elevation),
+    slope: ground.then(g => g.slope),
+    drainage: tn ? wfs(LYR.drainage, { bbox: box(0.012), max: 300 }).then(fs => nearest(fs, lat, lon, p => p.feature_na || p.discr || 'Stream'))
+      : osm.then(o => nearest(o.streams, lat, lon, p => p.name || 'Stream')),
+    water: tn ? wfs(LYR.waterbody, { bbox: box(0.025), max: 200 }).then(fs => nearest(fs, lat, lon, p => clean(p.water_body_name) || 'Water body'))
+      : osm.then(o => nearest(o.tanks, lat, lon, p => p.name || 'Water body')),
   };
   const keys = Object.keys(tasks);
   const res = await Promise.allSettled(Object.values(tasks));
@@ -200,6 +258,14 @@ export async function siteContext(lat, lon) {
   return out;
 }
 
+/** Ground height (m) and slope (degrees) at a point, from the world elevation tiles used by the flow map. */
+async function groundAt(lat, lon) {
+  const { demSampler } = await import('./flowmap.js');
+  const d = 0.0006, el = await demSampler(lat - d, lon - d, lat + d, lon + d, 14), mLat = 110574, mLon = 111320 * Math.cos((lat * Math.PI) / 180), h = 30;
+  const z = el(lat, lon), dx = (el(lat, lon + h / mLon) - el(lat, lon - h / mLon)) / (2 * h), dy = (el(lat + h / mLat, lon) - el(lat - h / mLat, lon)) / (2 * h);
+  return { elevation: Number.isFinite(z) ? z : null, slope: Number.isFinite(dx + dy) ? (Math.atan(Math.hypot(dx, dy)) * 180) / Math.PI : null };
+}
+
 /** Indicative groundwater prospect from NRSC hydro-geomorphology descriptors. */
 export function prospectFromLandform(g) {
   if (!g) return null;
@@ -207,12 +273,16 @@ export function prospectFromLandform(g) {
   const s = parts.join(' | ').toLowerCase();
   const has = (...w) => w.some(x => s.includes(x));
   let level, score, why;
-  if (has('water body', 'reservoir', 'river', 'tank', 'lake', 'pond')) { level = 'Water body'; score = null; why = 'The point falls on a mapped water body.'; }
+  if (has('water body', 'water bodies', 'reservoir', 'river', 'tank', 'lake', 'pond')) { level = 'Water body'; score = null; why = 'The point falls on a mapped water body.'; }
   else if (has('coastal', 'beach', 'tidal', 'swamp', 'mud flat', 'salt', 'lagoon', 'creek')) { level = 'Moderate'; score = 1.8; why = 'Coastal landform: water usually available but salinity risk.'; }
   else if (has('valley fill', 'valley', 'flood plain', 'floodplain', 'channel', 'palaeo', 'alluvial', 'deltaic', 'buried pediment', 'pediplain - deep', 'deep')) { level = 'Good'; score = 3; why = 'Valley / alluvial / deeply weathered zone – favourable for groundwater.'; }
   else if (has('weathered pediplain', 'pediplain') && has('moderate')) { level = 'Moderate'; score = 2; why = 'Moderately weathered pediplain.'; }
   else if (has('pediplain') && has('shallow')) { level = 'Moderate–Poor'; score = 1.4; why = 'Shallow weathering – limited storage.'; }
   else if (has('pediplain', 'plateau weathered', 'upland')) { level = 'Moderate'; score = 1.8; why = 'Plain / pediplain landform.'; }
+  else if (has('plateau') && has('highly dissected')) { level = 'Poor'; score = 0.6; why = 'Cut up by valleys – rain runs off.'; }
+  else if (has('plateau') && has('moderately dissected')) { level = 'Poor–Moderate'; score = 1.1; why = 'Plateau partly cut by valleys.'; }
+  else if (has('plateau') && (has('slightly dissected', 'undissected', 'low dissected') || !has('hill'))) { level = 'Moderate'; score = 1.5; why = 'Flat plateau top.'; }
+  else if (has('plain') && !has('hill')) { level = 'Moderate'; score = 1.8; why = 'Plain.'; }
   else if (has('pediment', 'inselberg')) { level = 'Poor–Moderate'; score = 1; why = 'Pediment – thin soil over rock; depends on fractures.'; }
   else if (has('hill', 'ridge', 'escarpment', 'dyke', 'residual', 'denudational', 'structural', 'plateau', 'mesa', 'butte')) { level = 'Poor'; score = 0.5; why = 'Hill / ridge – runoff zone; prospects mostly in valleys.'; }
   else if (has('mining', 'quarry', 'urban', 'habitation', 'built')) { level = 'Varies'; score = 1.2; why = 'Disturbed / built-up area.'; }

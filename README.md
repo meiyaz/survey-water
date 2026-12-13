@@ -1,6 +1,6 @@
 # LandWell – Groundwater for your land
 
-A mobile web app (PWA) for farmers in Tamil Nadu. Tap your land and it answers one question: **where in this plot should I drill, how deep, and what will it cost?** In English and Tamil.
+A mobile web app (PWA) for farmers, for anywhere in India (and, with less data, anywhere else). Tap your land and it answers one question: **where in this plot should I drill, how deep, and what will it cost?** In English and Tamil.
 
 ## What it does that a government site does not
 
@@ -18,11 +18,23 @@ Government sites publish the pieces, each on its own site and at its own scale: 
 
 **The map.** Zoomed in, colours show the chance of a good bore, field by field, with crack lines (dashed) and dykes. Zoomed out, they show how deep water stands in summer, with the government readings written on it.
 
-**A land.** Tap it, use *Where I stand*, find it by survey number (district → taluk → village → `594/3E`), draw it, or walk round it. The whole analysis then runs by itself: score and comparison with the land within 1 km, 3 borewell points, water depth and profile, cost, water a day, rain water lost, recorded bores around, and the survey record with an FMB-style sketch. Share it as text.
+**A land.** Tap it, use *Where I stand*, draw it, or walk round it; in Tamil Nadu also find it by survey number (district → taluk → village → `594/3E`). Outside Tamil Nadu there are no survey maps to read, so a tap analyses the 100 m × 100 m around the spot; draw or walk the land for its real outline. The whole analysis then runs by itself: score and comparison with the land within 1 km, 3 borewell points, water depth and profile, cost, water a day, rain water lost, recorded bores around, and the survey record with an FMB-style sketch. Share it as text.
 
 **Your own bores come first.** Public maps cannot tell apart points 50 m from each other: satellite greenness is smoothed over about 70 m, ground height is on a 50 m grid, and crack lines are mapped at 1:50,000. What really differs between bores that close is what each one struck underground. So the land screen lists your bores there first, with the depths where water came in.
 
 **Compare bores.** With two or more drilled bores within 300 m, *Compare* puts them side by side (depth, main water strike, yield, water level). With three or more that struck the same crack, it works out which way the crack runs and how steeply it dips, from the depth it was struck in each bore (the geologist's three-point method, allowing for ground height). The map then shows lines of equal depth to that crack every 50 ft, so you can see where a new bore would meet it and how deep. It says when the bores stand in a line, when the depths cannot be one crack, and how to test whether two bores share water.
+
+**Where each piece of data comes from.**
+
+| | All of India | Tamil Nadu adds | Outside India |
+|---|---|---|---|
+| Summer greenness, ground height | Sentinel-2, SRTM | – | same |
+| Crack lines | Bhuvan, every state, 1:50,000 | – | none |
+| Landform | Bhuvan, every state, 1:50,000 (landform only) | TNGIS: also how deep the rock is weathered | none |
+| Government wells | 44,000 wells: CGWB (quarterly) and the state departments of TN, KA, KL, AP, TS, MH, MP, RJ, WB | – | none |
+| Rock type | Government wells, where they say; else the Macrostrat world geology map | – | Macrostrat |
+| Streams and tanks | OpenStreetMap, when its server answers | TNGIS | OpenStreetMap |
+| Survey number, boundary, FMB sketch, village, soil | – | TNGIS | – |
 
 **My places.** Saved lands, borewells and candidate sites. Borewells keep GPS-averaged positions, depth, water strikes, yield, pump, water-level readings and photos, and the compass guide walks you back to them.
 
@@ -32,12 +44,12 @@ Government sites publish the pieces, each on its own site and at its own scale: 
 |---|---|---|
 | How green the field stays in summer, last 3 years | 40 | Sentinel-2, 10 m |
 | Ground shape: low ground and gentle slopes | 22 | SRTM, about 30 m |
-| Landform: how deeply the rock is weathered | 20 | TNGIS geomorphology |
+| Landform: how deeply the rock is weathered (in Tamil Nadu), or the kind of landform | 20 | TNGIS geomorphology; elsewhere Bhuvan 1:50,000 |
 | Nearness to a crack line, above all a stream along one, and to a place where two cross | 18 | NRSC Bhuvan, 1:50,000 |
 
 A dyke (a wall of hard rock) adds 3 points on its upper side, where it holds water back, and takes 3 off on its lower side.
 
-**How far it was tested.** Greenness was checked against 420 government wells in hard rock. Around the greenest third of the open wells, water stood at about 6.0 m in summer; around the driest third, 8.6 m (rank correlation −0.32). It still adds something once nearby wells are taken into account, but not much (−0.15, p = 0.009). Crack lines (all 11,892 mapped in the test areas, with crossings and density) and ground shape were tested on 5,053 wells and did **not** improve the prediction of water *levels* (R² 0.005 for open wells in hard rock); they are kept because they matter for how much a bore *yields*, which no public data allows to be tested. Their weights are judgement. The steps between the five colours are set from 20,200 points across Tamil Nadu.
+**How far it was tested.** Greenness was checked against 420 government wells in hard rock. Around the greenest third of the open wells, water stood at about 6.0 m in summer; around the driest third, 8.6 m (rank correlation −0.32). It still adds something once nearby wells are taken into account, but not much (−0.15, p = 0.009). Crack lines (all 11,892 mapped in the test areas, with crossings and density) and ground shape were tested on 5,053 wells and did **not** improve the prediction of water *levels* (R² 0.005 for open wells in hard rock); they are kept because they matter for how much a bore *yields*, which no public data allows to be tested. Their weights are judgement. The steps between the five colours are set from 20,200 points across Tamil Nadu; outside it the landform part has less detail, so the same colour means a little less.
 
 Neighbouring fields share nearly the same water *depth*, so the app does not invent a different depth for each field. What changes from field to field is how much a bore gives, and that is what the colours rate.
 
@@ -47,7 +59,7 @@ For each of the three points, the land screen reads the place the way a hydrogeo
 
 - **Rock** in the government wells nearby, and what it means: charnockite (massive, water only in cracks), gneiss (banded, weathers deeper, usually better), granite, phyllite or shale (cracks close with depth), laterite, or sand and alluvium (a screened tube well suits better than a rock bore).
 - **Crack lines:** the nearest one, which way it runs, whether a stream follows it or it is a fault, and whether two lines **cross** near the point. Crossings are rare: 21 of 5,053 government wells have one within 1 km.
-- **Crack density** within 1 km, against Tamil Nadu as a whole (86 in 100 wells have no mapped line within 1 km).
+- **Crack density** within 1 km, against the 5,053 Tamil Nadu wells tested (86 in 100 have no mapped line within 1 km).
 - **Dykes:** which side of the wall the point is on.
 - **Weathered layer** from the landform: thick, medium or thin soft rock over the hard rock, and so how long the casing will be.
 - **Ground shape:** hollow, slope or ridge, and how much land drains toward the point.
@@ -119,13 +131,15 @@ Bump `VERSION` in `sw.js` (and `js/app.js`) when you change files. Installed cop
 
 ### Refreshing the water-level data
 
-`data/gw-tn.json` is a snapshot of the government observation wells (readings to June 2026 at the time of writing). The departments add readings every month; to refresh:
+`data/gw/` holds the government observation wells across India, one file per 1° square (about 110 km), and `index.json` listing the squares. The app fetches only the squares around where you look and keeps them on the phone. The departments add readings every month or quarter; to refresh:
 
 ```powershell
 python tools/build_groundwater.py
 ```
 
-It downloads the two source tables from the National Water Data Portal (about 240 MB of CSV, into `gwraw/`, which git ignores), keeps wells with a reading in the last 30 months, and rewrites `data/gw-tn.json` (~1.6 MB, ~540 KB as served). Then bump `VERSION` and push.
+It downloads the source tables from the National Water Data Portal (about 600 MB of CSV, into `gwraw/`, which git ignores): the Central Ground Water Board's quarterly readings for every state, and the state departments' readings for Tamil Nadu, Karnataka, Kerala, Andhra Pradesh, Telangana, Maharashtra, Madhya Pradesh, Rajasthan and West Bengal. It keeps wells read since 2020 with a reading in the last 5 years (6 for CGWB, which publishes about two years late) and rewrites `data/gw/` (about 13 MB in 293 squares; a square is 10–200 KB). Then bump `VERSION` and push.
+
+Each well's *after rains* and *summer* levels are worked out from its own last 3 years of readings, so a well whose readings stopped in 2023 still gives its usual levels; the app shows the date of the newest reading, and readings more than two years older than the newest nearby count half. The CGWB tables do not say whether a well is open or a borewell; such wells are blended with the open wells.
 
 How the depth profile is worked out: open (dug) wells and borewells are kept apart, because in hard rock they tap different water: the weathered-rock water table, and cracks deeper down where water usually stands much lower. For each well, the shallowest and deepest reading of each of the last 3 years gives the typical *after rains* and *summer* levels; the deepest reading of the last 5 years is the *drought* low; the trend is the slope of yearly median levels since 2020. At a point, up to 4 wells of each kind within 6 km (8 km for borewells; or 2.5× the nearest well's distance when that is farther, up to 15 km) are blended by inverse distance², so the nearest well dominates. The depth scale is a square root, so shallow zones stay readable next to deep borewells.
 
@@ -158,8 +172,9 @@ Government borewells are mostly shallower than farm borewells (median 60 m / 200
 | `js/drilllog.js` | Drilling-day log and its strip drawing |
 | `js/drillcost.js` | Drilling cost by depth |
 | `js/groundwater.js` | Government water-level wells: map layer, well details and chart, depth estimate, layered depth profile |
-| `data/gw-tn.json`, `tools/build_groundwater.py` | Bundled water-level snapshot and the script that rebuilds it |
-| `js/sources.js` | TNGIS / Bhuvan requests (WMS, WFS, GetFeatureInfo) |
+| `data/gw/`, `tools/build_groundwater.py` | Government wells across India in 1° squares, and the script that rebuilds them |
+| `js/states.js` | Which Bhuvan state map (crack lines, landform, prospects) covers which area |
+| `js/sources.js` | TNGIS / Bhuvan / OpenStreetMap / Macrostrat requests; `inTN` decides where TNGIS is asked |
 | `js/geo.js` | Projection, area/distance, units (cents, acres, Ha.Are), coordinate parsing |
 | `js/db.js`, `js/io.js` | IndexedDB storage, export / backup / restore |
 | `js/districts.js` | 38 TN districts with Tamil names and bounding boxes |
@@ -168,9 +183,9 @@ Government borewells are mostly shallower than farm borewells (median 60 m / 200
 ## Limits
 
 - **Not a legal record.** Survey boundaries and the FMB sketch are drawn from TNGIS GIS data, not the certified FMB. Use https://eservices.tn.gov.in for official Patta / Chitta / FMB.
-- **Coverage** depends on TNGIS: a few villages have no digitised parcels. Its server sometimes leaves a request hanging, so the app sends a backup request after 6 s (8 s for survey lists) and shows *Try again* only if nothing answers within 25–30 s.
+- **Survey maps are Tamil Nadu only.** Other states keep their land records on separate Bhunaksha sites with no open map service; there, draw or walk the land. Within Tamil Nadu, a few villages have no digitised parcels. Its server sometimes leaves a request hanging, so the app sends a backup request after 6 s (8 s for survey lists) and shows *Try again* only if nothing answers within 25–30 s.
 - **Groundwater prospects** from Bhuvan are shown as a coloured map with its legend. Depth and yield values are not readable outside Bhuvan's authorised access. A site rating is a screening aid, not a hydrogeological survey.
-- **Water depth is where water *stands*, not where a new bore will strike it.** The profile shows water levels in nearby government wells. In hard rock (most of Tamil Nadu), a new borewell's water comes from cracks whose depth varies from spot to spot, and levels can differ a lot within a few hundred metres. Use it with your own and neighbours' borewell records and a resistivity survey.
+- **Water depth is where water *stands*, not where a new bore will strike it.** The profile shows water levels in nearby government wells. In hard rock (most of peninsular India), a new borewell's water comes from cracks whose depth varies from spot to spot, and levels can differ a lot within a few hundred metres. Use it with your own and neighbours' borewell records and a resistivity survey.
 - **Pump test** (optional) needs a water-level sounder and readings taken carefully. It finds a crack only as the level passes it, so cracks deeper than the lowest pumping level show up only through the drilling record. The crack lines on the map are from 1:50,000 mapping, so their place can be off by tens of metres.
 - **Water flow map** shows the shallow water in the weathered rock, worked out from ground height (SRTM, about 30 m detail, smoothed) and the depth to water in government wells – a model, not a survey. Deep cracks can carry water in other directions.
 - **Pump analysis** is calculated, not measured. It assumes the driller's inches were measured over a V-notch (1 inch ≈ 600 L/hr), that inflow rises in step with how far the level is drawn down (full yield near the bottom, less when the water level is deeper), that cracks above the water give nothing, and a pump efficiency of 40% (editable). A pump test with a bucket flow gives far better numbers.
@@ -181,11 +196,13 @@ Government borewells are mostly shallower than farm borewells (median 60 m / 200
 - **Water today** uses a forecast for an area of several kilometres, one average soil (holds 40 mm of rain) and FAO-56 crop factors for full-grown crops. Showers differ from field to field.
 - **Low-water warning** is an estimate: usual monthly levels in government wells (moved to fit the bore's own reading), a dry-year correction, and the pump analysis at each level. It does not know how hard nearby bores pump, or that cracks may bring less water in summer.
 - **Pipe, cable & solar** are guide sizes: Hazen–Williams friction, 3% voltage drop in copper, and the MNRE/SECI least output per panel watt. The pump maker's chart decides.
-- **Location sent out:** the weather tools send the position rounded to 2 decimals (about 1 km) to Open-Meteo and NASA POWER. The satellite and crack-line services are asked for whole map squares about 4 km wide. The survey number, landform and soil at a tapped point come from TNGIS, which receives that point. Your records are never sent.
-- **Drilling cost** starts from rough rates: the per-foot rate follows published Tamil Nadu figures, while casing, motor, pipe and cable are guesses. Enter your driller's and dealer's prices.
+- **Government wells are far apart in many states.** Outside the nine states with their own monitoring data, the only wells are CGWB's, often 10–15 km apart and read four times a year, with readings ending in 2022–2024. The app says how far the nearest well is and the date of its last reading.
+- **Streams outside Tamil Nadu** come from OpenStreetMap's public server, which is often busy; the app goes ahead without them then. They only keep bores out of stream beds and add a small plus near a stream.
+- **Location sent out:** the weather tools send the position rounded to 2 decimals (about 1 km) to Open-Meteo and NASA POWER, and the rock type lookup sends it rounded the same way to Macrostrat. The satellite, crack-line and stream services are asked for whole map squares about 4 km wide. The survey number, landform and soil at a tapped point come from TNGIS (Tamil Nadu) or Bhuvan, which receive that point. Your records are never sent.
+- **Drilling cost** starts from rough rates: the per-foot rate follows published Tamil Nadu figures (rates differ by state), while casing, motor, pipe and cable are guesses. Enter your driller's and dealer's prices.
 - **Govt-scheme wells** shows only works done under MGNREGA (most private borewells and wells are on no public map), and only the pins: Bhuvan does not let other web apps read the details behind each pin.
-- **Water-level licence:** the two source datasets are published under a non-commercial licence. Keep the credit in the app, and don't sell it or its data.
+- **Water-level licence:** several source datasets (Tamil Nadu, Andhra Pradesh, West Bengal) are published under a non-commercial licence; the others are open. Keep the credit in the app, and don't sell it or its data.
 - **GPS accuracy** depends on the phone and the sky view: 3–6 m is typical for averaged fixes on a good phone.
-- **Offline:** the app and any map tiles you have already viewed work without signal; a land analysed before opens again; new places need a connection. The water-level data downloads the first time you open the app and is then kept for offline use.
+- **Offline:** the app and any map tiles you have already viewed work without signal; a land analysed before opens again; new places need a connection. Government wells download for each area the first time you look at it and are then kept for offline use.
 
-Satellite greenness: contains modified Copernicus Sentinel data, via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/); crack lines © NRSC / ISRO Bhuvan. Pit and pond guidance: [ICAR farm ponds](https://epubs.icar.org.in/index.php/IndFarm/article/view/131369), [ICAR recharge](https://epubs.icar.org.in/index.php/IndFarm/article/download/131379/48716/344629), [TNAU](https://agritech.tnau.ac.in/agriculture/agri_majorareas_dryland_enggmeasures_farm_ponds.html). Map imagery © Esri, Maxar, Earthstar; streets © OpenStreetMap contributors; cadastral and thematic data © TNGIS, Government of Tamil Nadu; groundwater prospects © NRSC / ISRO Bhuvan; weather by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, free for non-commercial use); sunshine from NASA POWER; water levels © Tamil Nadu Surface Water & Ground Water Department, via the National Water Data Portal (NWDP); ground height: SRTM (NASA) via AWS Terrain Tiles; MGNREGA assets © Ministry of Rural Development / NRSC Bhuvan.
+Satellite greenness: contains modified Copernicus Sentinel data, via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/); crack lines © NRSC / ISRO Bhuvan. Pit and pond guidance: [ICAR farm ponds](https://epubs.icar.org.in/index.php/IndFarm/article/view/131369), [ICAR recharge](https://epubs.icar.org.in/index.php/IndFarm/article/download/131379/48716/344629), [TNAU](https://agritech.tnau.ac.in/agriculture/agri_majorareas_dryland_enggmeasures_farm_ponds.html). Map imagery © Esri, Maxar, Earthstar; streets © OpenStreetMap contributors; cadastral and thematic data © TNGIS, Government of Tamil Nadu; groundwater prospects © NRSC / ISRO Bhuvan; weather by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, free for non-commercial use); sunshine from NASA POWER; water levels © Central Ground Water Board and the state ground water departments (TN, KA, KL, AP, TS, MH, MP, RJ, WB), via the National Water Data Portal (NWDP); rock type from the [Macrostrat](https://macrostrat.org/) world geology map (CC BY 4.0); streams outside Tamil Nadu © OpenStreetMap contributors; ground height: SRTM (NASA) via AWS Terrain Tiles; MGNREGA assets © Ministry of Rural Development / NRSC Bhuvan.

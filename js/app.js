@@ -10,7 +10,7 @@ import { startTamil } from './i18n.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 
 /** Light up a tab: 'map' or 'places'. Tools only opens its list. */
 export function setTab(t) { $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t)); }
@@ -31,7 +31,7 @@ async function doSearch(q) {
   if (ll) return gotoPoint(ll[0], ll[1], q);
   sheet.show(`<div class="loading"><span class="spinner"></span> Searching…</div>`, 'peek');
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=in&accept-language=en&q=${encodeURIComponent(q)}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&accept-language=en&q=${encodeURIComponent(q)}`;
     const res = await (await fetch(url, { headers: { Accept: 'application/json' } })).json();
     if (!res.length) {
       sheet.show(`<div class="sh-head"><h2>No places found<span class="sub">Try a village or town name, or paste coordinates like 11.0501, 77.0907</span></h2></div><button class="btn" data-a="back">Back</button>`, 'peek');
@@ -138,17 +138,17 @@ async function openSettings() {
 function openAbout() {
   panel({
     title: 'About LandWell',
-    body: `<p><b>LandWell ${VERSION}</b> – groundwater for your own land, in Tamil Nadu.</p>
-      <p>Tap your land, find it by survey number, walk round it or draw it. The app reads the satellite images, crack lines, landform, ground height and government wells for that plot, and marks the best points for a borewell, with the reasons, the likely depth and the cost.</p>
+    body: `<p><b>LandWell ${VERSION}</b> – groundwater for your own land.</p>
+      <p>Tap your land, walk round it or draw it (in Tamil Nadu, also find it by survey number). The app reads the satellite images, crack lines, landform, ground height and government wells for that plot, and marks the best points for a borewell, with the reasons, the likely depth and the cost.</p>
       <p><b>Colours on the map</b>: zoomed in, the chance of a good bore, field by field. Zoomed out, how deep water stands in summer.</p>
       <p><b>My places</b> keeps your lands and borewells on this phone. <b>Tools</b> tells whether to water today, warns of low water, analyses the pump, sizes pipe, cable and solar, works out the drilling cost, plans rain water saving and logs the drilling day.</p>
       <div class="section-title">Data sources</div>
       <ul style="padding-left:18px;line-height:1.5">
-        <li>Cadastral parcels, villages, geomorphology, soil, slope, elevation, drainage, water bodies – <b>TNGIS</b>, Government of Tamil Nadu (public map services).</li>
-        <li>Summer greenness – Sentinel-2 satellite images, © <b>Copernicus / ESA</b>, through Microsoft Planetary Computer. Crack lines (1:50,000) – <b>NRSC / ISRO Bhuvan</b>. Both are asked for map squares about 4 km wide, never for your exact point.</li>
-        <li>Ground height – SRTM (NASA), via AWS Terrain Tiles.</li>
+        <li>Summer greenness – Sentinel-2 satellite images, © <b>Copernicus / ESA</b>, through Microsoft Planetary Computer. Crack lines and landform (1:50,000, every state) – <b>NRSC / ISRO Bhuvan</b>. Both are asked for map squares about 4 km wide, never for your exact point.</li>
+        <li>Ground height – SRTM (NASA), via AWS Terrain Tiles. Rock type where no government well says – <b>Macrostrat</b> world geology map (CC BY 4.0).</li>
         <li>Ground Water Prospects – <b>NRSC / ISRO Bhuvan</b>.</li>
-        <li>Water levels in government observation wells – <b>Tamil Nadu Surface Water & Ground Water Department</b>, published on the National Water Data Portal (NWDP, non-commercial licence). Bundled with the app; refreshed when the app is updated.</li>
+        <li>Water levels in about 37,000 government observation wells across India – <b>Central Ground Water Board</b> and the state ground water departments of Tamil Nadu, Karnataka, Kerala, Andhra Pradesh, Telangana, Maharashtra, Madhya Pradesh, Rajasthan and West Bengal, published on the National Water Data Portal (NWDP; licences differ by dataset, some non-commercial). Fetched for the area you look at; refreshed when the app is updated.</li>
+        <li>Tamil Nadu only: survey parcels, villages, soil, and a landform map that also gives how deep the rock is weathered – <b>TNGIS</b>, Government of Tamil Nadu. Streams and tanks: TNGIS in Tamil Nadu, <b>OpenStreetMap</b> elsewhere.</li>
         <li>Rain, forecast and crop water use – <b>Open-Meteo</b> (CC BY 4.0). Sunshine – <b>NASA POWER</b>. They are sent your position rounded to about 1 km, and nothing else. Crop factors – FAO-56. Solar pump output – MNRE / SECI specification.</li>
         <li>Satellite imagery – Esri World Imagery. Streets – © OpenStreetMap contributors. Place search – Nominatim.</li>
       </ul>

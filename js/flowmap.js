@@ -5,7 +5,7 @@
 // Following it backwards from the spot outlines the land whose rain soaks in and flows to it.
 import { map, fitBounds } from './map.js';
 import { sheet, esc, icon, toast, backLayer } from './ui.js';
-import { loadStations } from './groundwater.js';
+import { stationsNear } from './groundwater.js';
 import { haversine } from './geo.js';
 
 const TILE = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
@@ -156,9 +156,9 @@ function plane(pts) {
 async function analyse(lat, lon) {
   const mLat = 110574, mLon = 111320 * Math.cos((lat * Math.PI) / 180);
   const toLL = (x, y) => [lat + y / mLat, lon + x / mLon];
-  const D = await loadStations();
+  const D = await stationsNear(lat, lon, 15000);
   const all = D.stations.filter(s => s.recent && s.high != null).map(s => ({ s, d: haversine([lat, lon], [s.lat, s.lon]) })).filter(x => x.d <= 15000).sort((a, b) => a.d - b.d);
-  const dug = all.filter(x => x.s.dug), bores = all.filter(x => !x.s.dug);
+  const dug = all.filter(x => !x.s.known || x.s.dug), bores = all.filter(x => x.s.known && !x.s.dug);
   const top = dug.length && dug[0].d <= Math.max(8000, (all[0]?.d || 0) * 2) ? dug : all; // shallow water table: open wells when near
   const level = s => (s.high + s.low) / 2; // typical depth to water through the year
 

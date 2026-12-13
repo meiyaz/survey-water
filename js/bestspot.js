@@ -4,7 +4,7 @@
 // it cannot see a crack. Also here: finding or choosing the field a tool works on.
 import { map, drawArea } from './map.js';
 import { cluesFor, hydroTile, tileOf, levelOf, clueReasons, within } from './clues.js';
-import { parcelAt } from './sources.js';
+import { parcelAt, inTN } from './sources.js';
 import { popover, toast, esc, icon, $$ } from './ui.js';
 import { db, getSettings } from './db.js';
 import { haversine, fmtDist, makeLocal, pointInRing, distPointSeg, polygonsOf, measurePolygon, areaUnits, distanceToGeometry, n2 } from './geo.js';
@@ -84,7 +84,7 @@ export async function analyse(geometry) {
     cluesFor(Math.min(...lons.map(c => c[1])), Math.min(...lons.map(c => c[0])), Math.max(...lons.map(c => c[1])), Math.max(...lons.map(c => c[0]))),
     within(4000, hydroTile(...tileOf(lat, lon))).catch(() => null), // a slow server must not hold up the answer
   ]);
-  const streams = water?.streams, tanks = water?.tanks, missing = [...clues.missing, ...(water ? [] : ['streams and tanks'])], spacing = (await getSettings()).spacingM || 50;
+  const streams = water?.streams, tanks = water?.tanks, missing = [...clues.missing, ...(water || !inTN(lat, lon) ? [] : ['streams and tanks'])] /* outside Tamil Nadu streams come from OpenStreetMap when its server answers: a refinement only */, spacing = (await getSettings()).spacingM || 50;
   const bores = getWells().filter(w => !['candidate', 'recharge'].includes(w.status)).map(w => ({ w, xy: loc.fwd(w.lon, w.lat) })).filter(b => Math.hypot(...b.xy) < R + 600);
 
   for (const p of P) {

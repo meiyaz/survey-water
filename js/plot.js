@@ -5,6 +5,7 @@ import { map, fitBounds } from './map.js';
 import { analyse, reasons } from './bestspot.js';
 import { LEVELS, levelOf } from './clues.js';
 import { geoHtml, surveyPlan } from './geology.js';
+import { rockAt } from './sources.js';
 import { estimateAt, summaryHtml as levelsHtml, profileSvg, fmtDepth } from './groundwater.js';
 import { openCompare } from './compare.js';
 import { strikesOf, showYield } from './bore.js';
@@ -127,8 +128,10 @@ async function more(c, b, alive) {
 
   r.gw ??= estimateAt(at.lat, at.lon).catch(() => null);
   r.recs ??= nearbyRecords(at.lat, at.lon);
-  r.gw.then(gw => {
-    const show = i => { const el = put('#plGeo', geoHtml(a.spots, i, gw, esc)); if (el) $$('[data-geo]', el).forEach(x => { x.onclick = () => show(+x.dataset.geo); }); };
+  r.rock ??= rockAt(at.lat, at.lon).catch(() => null); // the world geology map, where no government well says
+  Promise.all([r.gw, r.rock]).then(([gw, rk]) => {
+    const g = gw?.rock || !rk ? gw : { ...gw, rockMap: `${rk.name}; ${rk.lith}` };
+    const show = i => { const el = put('#plGeo', geoHtml(a.spots, i, g, esc)); if (el) $$('[data-geo]', el).forEach(x => { x.onclick = () => show(+x.dataset.geo); }); };
     show(0);
   });
   Promise.all([r.gw, r.recs]).then(([gw, recs]) => {
