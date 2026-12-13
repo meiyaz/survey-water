@@ -173,11 +173,14 @@ function nearest(feats, lat, lon, nameFn) {
 /** Landform at a point. Names only: one landform's outline can be 17 MB. */
 export const landformAt = (lat, lon) => featureInfo(LYR.geomorph, lat, lon, { props: ['descr_l1', 'descr_l2', 'descr_l3', 'descr_l4', 'descr_l5'] }).then(([f]) => f?.properties || null);
 
+/** The soil map's description of the soil here, or null. */
+export const soilAt = (lat, lon) => featureInfo(LYR.soil, lat, lon, { props: ['descriptio'] }).then(([f]) => f?.properties?.descriptio || null);
+
 export async function siteContext(lat, lon) {
   const box = (d) => [lon - d, lat - d, lon + d, lat + d];
   const tasks = {
     geomorph: landformAt(lat, lon),
-    soil: featureInfo(LYR.soil, lat, lon, { props: ['descriptio'] }).then(([f]) => f?.properties || null),
+    soil: soilAt(lat, lon).then(descriptio => (descriptio ? { descriptio } : null)),
     elevation: featureInfo(LYR.elevation, lat, lon).then(([f]) => f?.properties?.GRAY_INDEX ?? null),
     slope: featureInfo(LYR.slope, lat, lon).then(([f]) => f?.properties?.GRAY_INDEX ?? null),
     drainage: wfs(LYR.drainage, { bbox: box(0.012), max: 300 }).then(fs =>

@@ -1,0 +1,171 @@
+// A land's own screen: everything about one plot, worked out as soon as it is selected. At once: survey number and
+// size. Then: its chance of a good bore, the three best borewell points (marked on the map), how deep the water
+// stands, what a bore here would cost and give, the rain it loses, the bores around it and the land record.
+import { map, fitBounds } from './map.js';
+import { analyse, reasons } from './bestspot.js';
+import { LEVELS, levelOf } from './clues.js';
+import { geoHtml, surveyPlan } from './geology.js';
+import { estimateAt, summaryHtml as levelsHtml, profileSvg, fmtDepth } from './groundwater.js';
+import { openCompare } from './compare.js';
+import { strikesOf, showYield } from './bore.js';
+import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, boreAnalysis, depthAt, flowAt, pumpAt, STATUS } from './bore.js';
+import { rainLost, openHarvest } from './harvest.js';
+import { lphToInch } from './pumpcalc.js';
+import { costAt, getCostRates, openDrillCost } from './drillcost.js';
+import { sheet, toast, esc, icon, shareOrDownload, $, $$ } from './ui.js';
+import { db, uid } from './db.js';
+import { areaUnits, measurePolygon, fmtDist, n0, n2, haversine } from './geo.js';
+
+const FT = 0.3048;
+let drawn = null, seq = 0;
+export function clearPlot() { seq++; drawn?.remove(); drawn = null; }
+
+const SAY = ['Weak chance of a good bore', 'Lower chance than usual', 'About the usual chance', 'Better chance than usual', 'Among the best chances'];
+const sizeText = a => (a.acres >= 1 ? `${n2(a.acres)} acres` : `${n2(a.cents)} cents`);
+const lakh = v => `₹${(v / 1e5).toFixed(1)} lakh`;
+const mapsUrl = p => `https://www.google.com/maps?q=${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+
+/**
+ * Show a land. `c`: {geometry, name, sub, acc note (`warn`), details (HTML of the land record), res (an earlier
+ * result, shown again without working it out)}. `on`: {close, save, share, nav, bind(body)}.
+ */
+export function showPlot(c, on, state = 'half') {
+  const my = ++seq, a = areaUnits(measurePolygon(c.geometry).area);
+  const b = sheet.show(`<div class="sh-head"><h2>${esc(c.name)}<span class="sub">${esc(c.sub || '')}</span></h2><button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
+    <div class="pl-size"><b>${sizeText(a)}</b><span>${a.acres >= 1 ? `${n2(a.cents)} cents` : `${n2(a.acres)} acres`}</span><span>${n0(a.m2)} sq. m</span></div>
+    ${c.warn || ''}
+    <div id="plMain"><div class="loading"><span class="spinner"></span> Reading 3 summers of satellite images, crack lines and ground height…</div></div>
+    <div id="plMore"></div>
+    <div class="row" style="margin-top:12px">${on.save ? `<button class="btn" data-a="save">${icon('star')} Save</button>` : ''}<button class="btn" data-a="share">${icon('share')} Share</button><button class="btn" data-a="nav">${icon('nav')} Navigate</button></div>
+    ${c.details || ''}`, state);
+  b.querySelector('[data-a="close"]').onclick = on.close;
+  if (on.save) b.querySelector('[data-a="save"]').onclick = on.save;
+  b.querySelector('[data-a="nav"]').onclick = on.nav;
+  b.querySelector('[data-a="share"]').onclick = () => shareReport(c, a, on.share);
+  on.bind?.(b);
+  const alive = () => my === seq && $('#plMain', b);
+  if (c.res) { fill(c, b, alive); return; }
+  drawn?.remove(); drawn = null;
+  const go = async () => {
+    try { c.res = { a: await analyse(c.geometry) }; } catch (err) {
+      if (!alive()) return;
+      $('#plMain', b).innerHTML = `<p class="note warn">Could not analyse this land: ${esc(navigator.onLine ? err.message : 'this needs internet the first time for an area')}.</p><button class="btn primary" style="width:100%" data-a="again">Try again</button>`;
+      $('[data-a="again"]', b).onclick = () => { $('#plMain', b).innerHTML = '<div class="loading"><span class="spinner"></span> Trying again…</div>'; go(); };
+      return;
+    }
+    if (alive()) fill(c, b, alive);
+  };
+  go();
+}
+
+/* ---------- On the map ---------- */
+function draw(c, b) {
+  const { a } = c.res;
+  drawn?.remove();
+  drawn = L.layerGroup().addTo(map);
+  const renderer = L.canvas({ padding: 0.3 }), h = a.step / 2;
+  for (const p of a.P) {
+    if (p.score == null) continue;
+    const [w, s] = a.loc.inv(p.x - h, p.y - h), [e, n] = a.loc.inv(p.x + h, p.y + h);
+    L.rectangle([[s, w], [n, e]], { renderer, stroke: false, fillColor: levelOf(p.score).color, fillOpacity: 0.6, interactive: false }).addTo(drawn);
+  }
+  a.spots.forEach((p, i) => L.marker([p.lat, p.lon], { zIndexOffset: 900 - i, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="bs-pin">${i + 1}</div>` }) })
+    .on('click', e => { L.DomEvent.stopPropagation(e); const el = $(`[data-spot="${i}"]`, sheet.body); if (el) { if (sheet.state === 'peek') sheet.set('half'); el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } }).addTo(drawn));
+  fitBounds(L.geoJSON(c.geometry).getBounds(), 18);
+  void b;
+}
+
+/* ---------- Sheet ---------- */
+const meter = s => `<div class="pl-meter">${LEVELS.map((l, i) => `<i style="background:${l.color};flex:${Math.min(100, l.upTo) - (i ? LEVELS[i - 1].upTo : 0)}"></i>`).join('')}<u style="left:${Math.min(98, Math.max(2, s))}%"></u></div>`;
+
+/** Your drilled bores in or within 300 m of the land: the only data that tells points this close apart. */
+const mineNear = a => getWells().filter(w => w.depthFt && !['candidate', 'recharge', 'drilling'].includes(w.status) && haversine([a.best.lat, a.best.lon], [w.lat, w.lon]) <= 300);
+function mineHtml(a) {
+  const m = mineNear(a);
+  if (!m.length) return '<p class="pc-line small">No bore of yours recorded here. Add your bores with the depths where water came in: they tell more than any map.</p>';
+  const main = w => { const s = strikesOf(w); return s.length ? s.map(x => `${Math.round(x.ft)}`).join(', ') + ' ft' : 'water depth not added'; };
+  return `<div class="section-title">Your bores here</div><ul class="list" id="plMine">${m.map(w => `<li data-id="${esc(w.id)}"><span class="swatch" style="background:${(STATUS[w.status] || STATUS.working).color}"></span><div class="grow"><div class="t">${esc(w.code)} · ${Math.round(w.depthFt)} ft</div><div class="s">Water at ${main(w)} · ${showYield(w)}</div></div></li>`).join('')}</ul>
+    ${m.length >= 2 ? `<button class="btn primary" style="width:100%" data-a="cmp">${icon('chart')} Compare: which way the crack runs</button>` : ''}`;
+}
+
+function fill(c, b, alive) {
+  const { a } = c.res, lv = LEVELS.indexOf(a.level), best = a.best, flat = a.spread < 6;
+  draw(c, b);
+  $('#plMain', b).innerHTML = a.wetField ? '<p class="note warn">This land is under water in the satellite images, so there are no borewell points to suggest.</p>' : `
+    <div class="pl-verdict" style="border-color:${lv === 2 ? '#94a3b8' : a.level.color}"><b>${SAY[lv]}</b>${meter(best.score)}
+      <p>Best point <b>${best.score}/100</b>.${a.betterThan != null ? ` Better than <b>${a.betterThan}%</b> of land within 1 km.` : ''}</p></div>
+    ${a.missing.length ? `<p class="small muted">Missing now: ${a.missing.join(', ')}. Open again later.</p>` : ''}
+    ${mineHtml(a)}
+    <div class="section-title">Best points by map</div>
+    ${flat ? '<p class="pc-line"><b>Nearly equal.</b> Maps cannot tell points this close apart: go by your bores and a survey.</p>' : ''}
+    ${a.spots.map((p, i) => `<div class="pl-spot" data-spot="${i}"><span class="bs-n">${i + 1}</span><div class="grow"><b>${p.score ?? '–'} out of 100</b>
+      <ul class="bs-r">${reasons(p, a).slice(0, 4).map(([s, t]) => `<li><b class="${s === '+' ? 'g' : s === '–' ? 'r' : ''}">${s}</b><span>${esc(t)}</span></li>`).join('')}</ul>
+      <div class="row"><button class="btn small" data-walk="${i}">${icon('nav')} Save and walk there</button><button class="btn small" data-check="${i}">${icon('site')} Full check</button></div></div></div>`).join('')}`;
+  const rec = async i => {
+    const p = a.spots[i], r = { id: uid(), code: nextCode('SITE'), name: `${c.name}, point ${i + 1}`, owner: 'mine', status: 'candidate', lat: p.lat, lon: p.lon, acc: null, method: 'map',
+      notes: `Borewell point ${i + 1} of ${a.spots.length}, ${p.score} out of 100:\n${reasons(p, a).map(([s, t]) => `${s} ${t}`).join('\n')}`, createdAt: Date.now(), updatedAt: Date.now() };
+    await db.put('wells', r); await reload();
+    return r;
+  };
+  $('[data-a="cmp"]', b)?.addEventListener('click', () => openCompare(mineNear(a), { back: c.again }));
+  $$('[data-id]', $('#plMine', b) || document.createElement('div')).forEach(li => { li.onclick = () => showWell(li.dataset.id, { fly: true }); });
+  $$('[data-walk]', b).forEach(x => { x.onclick = async () => { const r = await rec(+x.dataset.walk); toast(`${r.code} saved. Tap Find it to walk there`, 4500); showWell(r.id, { fly: true }); }; });
+  $$('[data-check]', b).forEach(x => { x.onclick = () => { const p = a.spots[+x.dataset.check]; runSiteCheck(p.lat, p.lon, { pos: { lat: p.lat, lon: p.lon, acc: null, method: 'map' }, onBack: c.again }); }; });
+  more(c, b, alive);
+}
+
+/** The slower parts, each in its own place so one slow server does not hold up the rest. */
+async function more(c, b, alive) {
+  const { a } = c.res, at = a.best, box = $('#plMore', b);
+  box.innerHTML = `<div class="section-title">What a geologist would look at</div><div id="plGeo"><p class="small muted">Reading the rock…</p></div>
+    <div class="section-title">How deep the water is</div><div id="plDeep"><p class="small muted">Reading government wells nearby…</p></div>
+    <div class="section-title">A bore here: depth, cost and water</div><div id="plBore"><p class="small muted">Working it out…</p></div>
+    <div class="section-title">Rain water this land loses</div><div id="plRain"><p class="small muted">Reading 10 years of rain…</p></div>
+    <div class="section-title">Borewells around</div><div id="plNear"></div>`;
+  const put = (id, html) => { const el = alive() && $(id, b); if (el) el.innerHTML = html; return el; };
+  const r = c.res;
+
+  r.gw ??= estimateAt(at.lat, at.lon).catch(() => null);
+  r.recs ??= nearbyRecords(at.lat, at.lon);
+  r.gw.then(gw => {
+    const show = i => { const el = put('#plGeo', geoHtml(a.spots, i, gw, esc)); if (el) $$('[data-geo]', el).forEach(x => { x.onclick = () => show(+x.dataset.geo); }); };
+    show(0);
+  });
+  Promise.all([r.gw, r.recs]).then(([gw, recs]) => {
+    const el = put('#plDeep', gw ? `${levelsHtml(gw)}
+      <div class="gw-profile">${profileSvg(gw, recs)}</div><div class="row"><button class="btn" data-a="depth">${icon('drop')} Full depth profile</button><button class="btn" data-a="flow">${icon('nav')} Water flow map</button></div>`
+      : `<p class="hint">No government water-level well with recent readings within 15 km.</p><button class="btn" style="width:100%" data-a="flow">${icon('nav')} Water flow map</button>`);
+    if (!el) return;
+    $('[data-a="depth"]', el)?.addEventListener('click', () => depthAt(at.lat, at.lon, `Water depth in ${c.name}`));
+    $('[data-a="flow"]', el).onclick = () => flowAt(at.lat, at.lon, c.name, c.again);
+    const near = recs.filter(x => x.dist <= 5000).slice(0, 5), mine = getWells();
+    const n = put('#plNear', near.length ? `<ul class="list">${near.map(x => `<li data-id="${esc(x.id)}"><span class="swatch" style="background:${x.color}"></span><div class="grow"><div class="t">${esc(x.code)}${x.name ? ` · ${esc(x.name)}` : ''}</div><div class="s">${(STATUS[mine.find(w => w.id === x.id)?.status] || STATUS.working).label} · ${fmtDepth(x.depth)} deep</div></div><div class="r">${fmtDist(x.dist)}</div></li>`).join('')}</ul>`
+      : '<p class="pc-line">None recorded within 5 km.</p>');
+    $$('[data-id]', n || document.createElement('div')).forEach(li => { li.onclick = () => showWell(li.dataset.id, { fly: true }); });
+  });
+
+  r.bore ??= Promise.all([boreAnalysis({ lat: at.lat, lon: at.lon, w: null }), getCostRates()]).catch(() => null);
+  r.bore.then(v => {
+    if (!v) return put('#plBore', '<p class="hint">Not available just now.</p>');
+    const [d, rates] = v, p = d.p, cost = costAt(p.depthFt, rates, { hp: p.hp }), el = put('#plBore', `<div class="grid3"><div class="stat"><b>${fmtDepth(p.depthFt * FT)}</b><small>usual depth here</small></div><div class="stat"><b>${lakh(cost.total)}</b><small>with ${p.hp} HP motor</small></div><div class="stat"><b>${n0(d.sim.water / 1000)}k L</b><small>water a day, at ${(Math.round(lphToInch(p.yieldLph) * 2) / 2) || '½'} inch flow</small></div></div>
+      <p class="small muted">${esc(d.d.note || '')} Drilling ${lakh(cost.dig)}, motor and pipe ${lakh(cost.pump)}, at rough rates you can change.</p>
+      <div class="row"><button class="btn" data-a="pump">${icon('chart')} Pump analysis</button><button class="btn" data-a="cost">${icon('edit')} Cost and rates</button></div>`);
+    if (!el) return;
+    $('[data-a="pump"]', el).onclick = () => pumpAt(at.lat, at.lon);
+    $('[data-a="cost"]', el).onclick = () => openDrillCost({ depthFt: p.depthFt, hp: p.hp });
+  });
+
+  r.rain ??= rainLost(c.geometry).catch(() => null);
+  r.rain.then(x => {
+    const el = put('#plRain', x ? `<p class="pc-line">About <b>${x.text}</b> runs off in a usual year. ${x.slow ? 'A farm pond suits this soil best.' : 'A recharge pit beside the bore suits this soil best.'}</p><button class="btn" style="width:100%" data-a="rain">${icon('rain')} Pit and pond sizes</button>` : '<p class="hint">Not available just now.</p>');
+    const btn = el && $('[data-a="rain"]', el); if (btn) btn.onclick = () => openHarvest(c.geometry, c.name);
+  });
+}
+
+/** One message to send to a driller or surveyor: the land, its score and the three points with map links. */
+async function shareReport(c, a, plain) {
+  const r = c.res?.a;
+  if (!r || r.wetField) return shareOrDownload(plain());
+  const gw = await c.res.gw, t = plain(), lay = gw?.deep || gw;
+  shareOrDownload({ title: t.title, text: `${t.text}\n\nBorewell points (score out of 100, from satellite, crack-line, landform and ground-height maps):\n${r.spots.map((p, i) => `${i + 1}. ${p.score} – ${mapsUrl(p)}`).join('\n')}${lay ? `\n\nWater stands at about ${fmtDepth(lay.high)} after rains and ${fmtDepth(lay.low)} in summer (govt wells nearby).` : ''}\n\n${surveyPlan(a.best).split('<b>').join('').split('</b>').join('')}` });
+}

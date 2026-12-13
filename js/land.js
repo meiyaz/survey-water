@@ -1,11 +1,17 @@
-// Land mode: survey number / subdivision lookup, survey search, FMB-style sketch, saved lands.
+// Choosing a land: tap, GPS, survey number search, drawn, walked or saved. Each opens its own analysis screen (plot.js).
+// Also the survey record, all subdivisions of a survey number and the FMB-style sketch.
 import { map, fitBounds, flyTo, nextFix } from './map.js';
 import { parcelAt, villageAt, surveyParcels, villagesOfDistrict } from './sources.js';
 import { DISTRICTS } from './districts.js';
 import { db, uid, getSettings, saveSettings } from './db.js';
 import { sheet, panel, popover, toast, esc, icon, copyText, shareOrDownload, confirmBox, $ } from './ui.js';
 import { measurePolygon, areaUnits, n0, n2, fmtDist, fmtLatLon, distanceToGeometry, polygonsOf } from './geo.js';
-import { openTools, bestSpotIn } from './tools.js';
+import { setTab } from './app.js';
+import { dropSiteMark } from './bore.js';
+import { walkDetails } from './walk.js';
+import { showPlot, clearPlot } from './plot.js';
+import { drawField } from './bestspot.js';
+import { clueTile, hydroTile, tileOf } from './clues.js';
 import { renderSketch, areaTable, svgToPng } from './sketch.js';
 
 const ESERVICES = 'https://eservices.tn.gov.in/eservicesnew/home.html';
@@ -18,26 +24,23 @@ export function initLand() {
   hl = L.layerGroup().addTo(map);
 }
 
+/** The start screen: how to choose a land. */
 export function landHome() {
-  sheet.show(`<div class="sh-head"><h2>Land records<span class="sub">Tap any spot on the map to see its survey number</span></h2>
-      <button class="sh-close" data-a="saved" aria-label="My lands">${icon('star')}</button></div>
-    <div class="row tiles" style="margin-top:8px"><button class="btn primary" data-a="here">${icon('gps')} Where I stand</button><button class="btn" data-a="search">${icon('search')} Find survey no.</button><button class="btn" data-a="tools">${icon('tools')} Tools</button></div>`, 'peek');
-  bindHome();
-}
-function bindHome() {
+  setTab('map');
+  sheet.show(`<div class="sh-head"><h2>Tap your land on the map<span class="sub">See its groundwater and the best borewell points</span></h2></div>
+    <div class="row tiles" style="margin-top:8px"><button class="btn primary" data-a="here">${icon('gps')} Where I stand</button><button class="btn" data-a="search">${icon('search')} Find survey no.</button><button class="btn" data-a="draw">${icon('edit')} Draw it</button></div>`, 'peek');
   const b = sheet.body;
-  b.querySelector('[data-a="here"]')?.addEventListener('click', lookupHere);
-  b.querySelector('[data-a="search"]')?.addEventListener('click', openSearch);
-  b.querySelector('[data-a="saved"]')?.addEventListener('click', openSaved);
-  b.querySelector('[data-a="tools"]')?.addEventListener('click', openTools);
+  b.querySelector('[data-a="here"]').onclick = lookupHere;
+  b.querySelector('[data-a="search"]').onclick = openSearch;
+  b.querySelector('[data-a="draw"]').onclick = () => drawField(openField, 'Analyse this land');
 }
 
-export function showLandLayer(on) {
-  for (const l of [hl, surveyLayer]) {
-    if (!l) continue;
-    if (on && !map.hasLayer(l)) l.addTo(map);
-    if (!on && map.hasLayer(l)) map.removeLayer(l);
-  }
+/** The analysis of any land: {geometry, name, props (its survey record), rec (a saved land)}. */
+export function openField(f, given) {
+  const { geometry, name, props, rec } = f.geometry ? f : { geometry: f };
+  clearLand();
+  if (rec?.walk) return showParcel({ walk: rec.walk, rec, name: rec.name, geometry, props: {} }, { fit: true });
+  showParcel({ props: props || rec?.props || {}, village: rec?.village, rec, name: props ? null : name || given, geometry, point: null }, { fit: true });
 }
 
 /** Re-open whatever the land sheet was showing (parcel, survey or home). */
@@ -48,7 +51,7 @@ export function landResume() {
 }
 
 export function clearLand() {
-  hl?.clearLayers();
+  hl?.clearLayers(); clearPlot();
   if (surveyLayer) { map.removeLayer(surveyLayer); surveyLayer = null; }
   tapMarker = null; current = null; survey = null;
 }
@@ -78,30 +81,54 @@ function drawPoint(lat, lon, acc) {
 }
 
 export async function lookup(lat, lon, { acc } = {}) {
-  const seq = ++lookupSeq;
+  const seq = ++lookupSeq, stale = () => seq !== lookupSeq || !sheet.body.querySelector('#slowBox'); // something else was opened meanwhile
+  dropSiteMark();
   drawPoint(lat, lon, acc);
-  sheet.show(`<div class="loading"><span class="spinner"></span> Looking up survey number…</div>`, 'peek');
+  sheet.show(`<div class="loading"><span class="spinner"></span> Finding the land here…</div><div id="slowBox"></div>`, 'peek');
+  for (const get of [clueTile, hydroTile]) get(...tileOf(lat, lon)).catch(() => {}); // start reading the satellite images while the survey server answers
+  setTimeout(() => {
+    const box = seq === lookupSeq && sheet.body.querySelector('#slowBox');
+    if (!box) return;
+    box.innerHTML = `<p class="small muted" style="margin:0 0 8px">The government survey server is slow just now.</p><button class="btn" style="width:100%">${icon('site')} Analyse this spot without waiting</button>`;
+    box.querySelector('button').onclick = () => { lookupSeq++; around(lat, lon); };
+  }, 5000);
   try {
-    const [parcel, village] = await Promise.all([parcelAt(lat, lon), villageAt(lat, lon).catch(() => null)]);
-    if (seq !== lookupSeq) return;
+    const vil = villageAt(lat, lon).catch(() => null), parcel = await parcelAt(lat, lon);
+    const village = await Promise.race([vil, new Promise(r => { setTimeout(r, 1500, null); })]);
+    if (stale()) return;
     if (!parcel) {
       sheet.show(`<div class="sh-head"><h2>No survey parcel here<span class="sub">${village ? `${esc(village.village)} · ${esc(village.taluk)} · ${esc(village.district)}` : fmtLatLon(lat, lon, 5)}</span></h2>
         <button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
-        <p class="hint">TNGIS has no digitised parcel at this spot. Roads, rivers and some town-survey (urban) areas are not covered. Try tapping a little inside a field.</p>`, 'peek');
+        <p class="hint">TNGIS has no digitised parcel at this spot. Roads, rivers and some town-survey (urban) areas are not covered. Try tapping a little inside a field.</p>
+        <button class="btn primary" style="width:100%" data-a="around">${icon('site')} Analyse the land around this spot</button>`, 'half');
       sheet.body.querySelector('[data-a="close"]').onclick = () => { clearLand(); landHome(); };
+      sheet.body.querySelector('[data-a="around"]').onclick = () => around(lat, lon);
       return;
     }
     if (survey && !survey.features.some(f => f.properties.kide === parcel.properties.kide && f.properties.village_code === parcel.properties.village_code)) {
       if (surveyLayer) { map.removeLayer(surveyLayer); surveyLayer = null; } survey = null;
     }
-    showParcel({ props: parcel.properties, geometry: parcel.geometry, village, point: [lat, lon], acc });
+    const c = { props: parcel.properties, geometry: parcel.geometry, village, point: [lat, lon], acc };
+    showParcel(c);
+    if (!village) vil.then(v => { // the name came late: write it in where it is missing
+      if (!v || current !== c) return;
+      c.village = v; c.sub = placeLine(c.props, v);
+      const el = sheet.body.querySelector('#plMain') && sheet.body.querySelector('.sh-head .sub');
+      if (el) el.textContent = c.sub;
+    });
   } catch (err) {
-    if (seq !== lookupSeq) return;
+    if (stale()) return;
     sheet.show(`<div class="sh-head"><h2>Lookup failed<span class="sub">${esc(err.message)}</span></h2></div>
-      <div class="row"><button class="btn primary" data-a="retry">Try again</button><button class="btn" data-a="close">Close</button></div>`, 'peek');
+      <div class="row"><button class="btn primary" data-a="retry">Try again</button><button class="btn" data-a="around">${icon('site')} Analyse this spot</button></div>`, 'peek');
+    sheet.body.querySelector('[data-a="around"]').onclick = () => around(lat, lon);
     sheet.body.querySelector('[data-a="retry"]').onclick = () => lookup(lat, lon, { acc });
-    sheet.body.querySelector('[data-a="close"]').onclick = () => { clearLand(); landHome(); };
   }
+}
+
+/** The analysis of 100 m × 100 m around a spot, where no survey boundary can be had. */
+function around(lat, lon) {
+  const d = 50 / 110600, e = 50 / (111320 * Math.cos(lat * Math.PI / 180));
+  openField({ name: 'Land around this spot', geometry: { type: 'Polygon', coordinates: [[[lon - e, lat - d], [lon + e, lat - d], [lon + e, lat + d], [lon - e, lat + d], [lon - e, lat - d]]] } });
 }
 
 function placeLine(p, v) {
@@ -112,33 +139,26 @@ export const sfNo = p => (p.sub_division ? `${p.survey_number}/${p.sub_division}
 
 let hlPoly;
 function showParcel(c, { fit = false } = {}) {
+  setTab('map');
+  if (current && current !== c) clearPlot();
   current = c;
-  const p = c.props;
-  const m = measurePolygon(c.geometry);
-  const a = areaUnits(m.area);
+  const p = c.props, official = !!p.survey_number, m = measurePolygon(c.geometry), a = areaUnits(m.area);
   if (hlPoly) hl.removeLayer(hlPoly);
-  hlPoly = L.geoJSON(c.geometry, { pane: 'highlight', interactive: false, style: { color: '#ffd400', weight: 4, fillColor: '#ffd400', fillOpacity: 0.18 } }).addTo(hl);
+  hlPoly = L.geoJSON(c.geometry, { pane: 'highlight', interactive: false, style: { color: '#ffd400', weight: 4, fill: false } }).addTo(hl);
 
   // Is the GPS point within its error of a boundary?
-  let edgeWarn = '';
+  let warn = '';
   if (c.acc && c.point) {
     const outer = polygonsOf(c.geometry).map(r => r[0]);
     const dEdge = Math.min(...outer.map(r => distanceToGeometry(c.point, { type: 'LineString', coordinates: r })));
-    if (dEdge < c.acc) edgeWarn = `<p class="note warn">You are ${fmtDist(dEdge)} from the boundary and GPS accuracy is ±${Math.round(c.acc)} m – the neighbouring parcel could be the right one. Check on the map.</p>`;
+    if (dEdge < c.acc) warn = `<p class="note warn">You are ${fmtDist(dEdge)} from the boundary and GPS accuracy is ±${Math.round(c.acc)} m – the neighbouring parcel could be the right one. Check on the map.</p>`;
   }
-  const pt = c.point || m.center;
-  sheet.show(`<div class="sh-head"><h2>S.F. No. ${esc(sfNo(p))}<span class="sub">${esc(placeLine(p, c.village))}</span></h2>
-      <button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
-    <div class="grid3" style="margin-top:8px">
-      <div class="stat"><b>${n0(a.m2)}</b><small>sq. m</small></div>
-      <div class="stat"><b>${n2(a.cents)}</b><small>cents</small></div>
-      <div class="stat"><b>${n2(a.acres)}</b><small>acres</small></div>
-    </div>
-    ${edgeWarn}
-    <div class="row" style="margin-top:10px">
-      <button class="btn primary" data-a="survey">${icon('parcel')} All of S.F. ${esc(p.survey_number)}</button>
-      <button class="btn" data-a="sketch">${icon('sketch')} FMB sketch</button>
-    </div>
+  const pt = c.point || m.center, name = c.name || c.rec?.name || (official ? `S.F. No. ${sfNo(p)}` : 'This land');
+  const sub = official ? `${c.rec?.name ? `S.F. ${sfNo(p)} · ` : ''}${placeLine(p, c.village)}` : c.walk ? 'Measured by walking' : c.name === 'Land around this spot' ? '100 m × 100 m, without a survey boundary' : 'Drawn on the map';
+  Object.assign(c, {
+    name, sub, warn, again: () => showParcel(c),
+    details: (c.walk ? walkDetails(c.walk.pts) : '') + (official ? `<div class="section-title">Land record</div>
+    <div class="row"><button class="btn" data-a="survey">${icon('parcel')} All of S.F. ${esc(p.survey_number)}</button><button class="btn" data-a="sketch">${icon('sketch')} FMB sketch</button></div>
     <dl class="kv card">
       <dt>Survey no.</dt><dd>${esc(p.survey_number)}</dd>
       <dt>Subdivision</dt><dd>${esc(p.sub_division || '–')}</dd>
@@ -149,30 +169,23 @@ function showParcel(c, { fit = false } = {}) {
       <dt>LGD village code</dt><dd>${esc(p.lgd_village_code || '–')}</dd>
       <dt>${c.point ? 'Tapped point' : 'Centre'}</dt><dd><a href="#" data-a="copy">${fmtLatLon(pt[0], pt[1])}</a></dd>
     </dl>
-    <div class="row">
-      <button class="btn" data-a="save">${icon('star')} Save</button>
-      <button class="btn" data-a="share">${icon('share')} Share</button>
-      <button class="btn" data-a="nav">${icon('nav')} Navigate</button>
-    </div>
-    <button class="btn water" style="width:100%;margin-top:8px" data-a="best">${icon('drop')} Best spot for a borewell here</button>
-    <div class="section-title">Official records</div>
     <a class="btn" style="width:100%" href="${ESERVICES}" target="_blank" rel="noopener">${icon('doc')} Patta / Chitta / FMB – TN e-Services</a>
-    <p class="note">Boundary and area come from TNGIS digitised cadastral maps and can differ from the legal FMB/patta extent. Use the official records for any legal or sale purpose.</p>`, 'half');
-
-  if (fit) fitBounds(hlPoly.getBounds(), 19);
-  const b = sheet.body;
-  b.querySelector('[data-a="close"]').onclick = () => { clearLand(); landHome(); };
-  b.querySelector('[data-a="survey"]').onclick = () => loadWholeSurvey();
-  b.querySelector('[data-a="sketch"]').onclick = () => openSketch();
-  b.querySelector('[data-a="best"]').onclick = () => bestSpotIn(c.geometry, `S.F. ${sfNo(p)}`);
-  b.querySelector('[data-a="copy"]').onclick = e => { e.preventDefault(); copyText(fmtLatLon(pt[0], pt[1])); };
-  b.querySelector('[data-a="save"]').onclick = () => saveParcel();
-  b.querySelector('[data-a="share"]').onclick = () => shareOrDownload({
-    title: `S.F. No. ${sfNo(p)}`,
-    text: `S.F. No. ${sfNo(p)}, ${placeLine(p, c.village)}\nArea ≈ ${n0(a.m2)} sq.m (${n2(a.cents)} cents, ${a.haAre} Ha.Are)${p.ulpin ? `\nULPIN: ${p.ulpin}` : ''}`,
-    url: `https://www.google.com/maps?q=${pt[0].toFixed(6)},${pt[1].toFixed(6)}`,
+    <p class="note">Boundary and area come from TNGIS digitised cadastral maps and can differ from the legal FMB/patta extent. Use the official records for any legal or sale purpose.</p>` : '')
+    + '<p class="note warn">Maps cannot see cracks underground. Get a resistivity survey before drilling.</p>',
   });
-  b.querySelector('[data-a="nav"]').onclick = () => window.open(`https://www.google.com/maps/dir/?api=1&destination=${pt[0].toFixed(6)},${pt[1].toFixed(6)}`, '_blank');
+  const url = `https://www.google.com/maps?q=${pt[0].toFixed(6)},${pt[1].toFixed(6)}`;
+  showPlot(c, {
+    close: () => { clearLand(); landHome(); },
+    save: c.rec ? null : saveParcel,
+    share: () => ({ title: name, text: `${name}${official ? `, ${placeLine(p, c.village)}` : ''}\nArea ≈ ${n0(a.m2)} sq.m (${n2(a.cents)} cents, ${a.haAre} Ha.Are)${p.ulpin ? `\nULPIN: ${p.ulpin}` : ''}`, url }),
+    nav: () => window.open(`https://www.google.com/maps/dir/?api=1&destination=${pt[0].toFixed(6)},${pt[1].toFixed(6)}`, '_blank'),
+    bind: b => {
+      b.querySelector('[data-a="survey"]')?.addEventListener('click', loadWholeSurvey);
+      b.querySelector('[data-a="sketch"]')?.addEventListener('click', () => openSketch());
+      b.querySelector('[data-a="copy"]')?.addEventListener('click', e => { e.preventDefault(); copyText(fmtLatLon(pt[0], pt[1])); });
+    },
+  });
+  if (fit && !c.res) fitBounds(hlPoly.getBounds(), 19);
 }
 
 /* ---------- Whole survey number ---------- */
@@ -387,7 +400,7 @@ function fixBbox(b) {
 async function saveParcel() {
   if (!current) return;
   const p = current.props;
-  const pop = popover(`<h3>Save S.F. ${esc(sfNo(p))}</h3>
+  const pop = popover(`<h3>Save ${esc(current.name)}</h3>
     <label class="field"><span>Name (optional)</span><input id="pName" placeholder="e.g. Coconut farm, east plot"></label>
     <div class="row"><button class="btn ghost" data-a="c">Cancel</button><button class="btn primary" data-a="s">Save</button></div>`);
   const inp = $('#pName', pop.el);
@@ -395,35 +408,27 @@ async function saveParcel() {
   pop.el.querySelector('[data-a="c"]').onclick = () => pop.close();
   pop.el.querySelector('[data-a="s"]').onclick = async () => {
     await db.put('parcels', {
-      id: uid(), name: inp.value.trim(), kide: p.kide, props: p, geometry: current.geometry, village: current.village, savedAt: Date.now(),
+      id: uid(), name: inp.value.trim() || (p.survey_number ? '' : current.name), kide: p.kide, props: p, geometry: current.geometry, village: current.village, savedAt: Date.now(),
     });
     pop.close();
-    toast('Saved to My lands');
+    toast('Saved to My places');
   };
 }
 
-async function openSaved() {
-  const rows = (await db.all('parcels')).sort((a, b) => b.savedAt - a.savedAt);
-  const pn = panel({
-    title: 'My lands',
-    body: rows.length ? `<ul class="list">${rows.map(r => {
-      const a = areaUnits(measurePolygon(r.geometry).area);
-      return `<li data-id="${r.id}"><span class="swatch" style="background:#ffd400"></span><div class="grow"><div class="t">${esc(r.name || `S.F. ${sfNo(r.props)}`)}</div>
-        <div class="s">S.F. ${esc(sfNo(r.props))} · ${esc(placeLine(r.props, r.village))}</div></div><div class="r">${n2(a.cents)} cents<br><button class="btn small danger" data-del="${r.id}" aria-label="Delete">${icon('trash')}</button></div></li>`;
-    }).join('')}</ul><p class="note">Saved lands are stored on this phone and open without internet.</p>`
-      : '<div class="empty">No saved lands yet.<br>Open a parcel and tap <b>Save</b>.</div>',
-  });
-  pn.body.querySelectorAll('[data-del]').forEach(btn => btn.onclick = async e => {
+let savedRows = [];
+/** The saved lands as a list, for My places. */
+export async function landsHtml() {
+  savedRows = (await db.all('parcels')).sort((a, b) => b.savedAt - a.savedAt);
+  return savedRows.length ? `<ul class="list">${savedRows.map(r => {
+    const a = areaUnits(measurePolygon(r.geometry).area), no = r.props?.survey_number;
+    return `<li data-land="${r.id}"><span class="swatch" style="background:#ffd400"></span><div class="grow"><div class="t">${esc(r.name || (no ? `S.F. ${sfNo(r.props)}` : 'Saved land'))}</div>
+      <div class="s">${r.walk ? 'Measured by walking' : no ? `S.F. ${esc(sfNo(r.props))} · ${esc(placeLine(r.props, r.village))}` : 'Drawn on the map'}</div></div><div class="r">${a.acres >= 1 ? `${n2(a.acres)} acres` : `${n2(a.cents)} cents`}<br><button class="btn small danger" data-del="${r.id}" aria-label="Delete">${icon('trash')}</button></div></li>`;
+  }).join('')}</ul>` : '<p class="pc-line">None saved yet. Tap your land on the map, then tap <b>Save</b>.</p>';
+}
+export function bindLands(b) {
+  b.querySelectorAll('[data-del]').forEach(btn => { btn.onclick = async e => {
     e.stopPropagation();
-    if (await confirmBox('Remove this saved land?', { ok: 'Remove', danger: true })) {
-      await db.del('parcels', btn.dataset.del);
-      btn.closest('li').remove();
-    }
-  });
-  pn.body.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => {
-    const r = rows.find(x => x.id === li.dataset.id);
-    pn.close();
-    clearLand();
-    showParcel({ props: r.props, geometry: r.geometry, village: r.village, point: null }, { fit: true });
-  });
+    if (await confirmBox('Remove this saved land?', { ok: 'Remove', danger: true })) { await db.del('parcels', btn.dataset.del); btn.closest('li').remove(); }
+  }; });
+  b.querySelectorAll('[data-land]').forEach(li => { li.onclick = () => { const r = savedRows.find(x => x.id === li.dataset.land); openField({ geometry: r.geometry, name: r.name, rec: r }); }; });
 }

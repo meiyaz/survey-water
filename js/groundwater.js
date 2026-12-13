@@ -106,7 +106,7 @@ const shortRock = r => { const s = r.split('(')[0].trim(); return s.length > 24 
 const HARD = /gneiss|charnockite|granite|basement|schist|quartzite|pegmatite|khondalite|syenite|basalt|phyllite|crystalline|acidic|basic|ultrabasic|anorthosite|migmatite/i;
 export const isHardRock = rock => HARD.test(rock || '');
 
-const SCALE = [[3, '#1e40af'], [6, '#2563eb'], [10, '#0891b2'], [20, '#ca8a04'], [40, '#ea580c'], [Infinity, '#dc2626']];
+export const SCALE = [[3, '#1e40af'], [6, '#2563eb'], [10, '#0891b2'], [20, '#ca8a04'], [40, '#ea580c'], [Infinity, '#dc2626']];
 export const levelColor = v => (v == null ? '#9ca3af' : SCALE.find(([t]) => v <= t)[1]);
 const stationColor = s => (s.latest && s.latest.m >= D.lastM - 6 ? levelColor(s.latest.v) : '#9ca3af');
 
@@ -265,6 +265,26 @@ export async function estimateAt(lat, lon) {
   return { lat, lon, lastM: d.lastM, ...top, layered, deep, rock: mode('rock'), aq: mode('aq'), dryDug: top.picks.filter(p => p.s.dry).length };
 }
 
+/** A quick function giving the summer water level (m) anywhere: the same blend as `estimateAt`, for drawing a map. */
+let bins = null;
+export async function summerLevels() {
+  await refreshUnit();
+  const d = await loadStations(), B = 0.15;
+  if (!bins) { bins = new Map(); for (const s of d.stations) if (s.recent && s.high != null) { const k = `${Math.floor(s.lon / B)},${Math.floor(s.lat / B)}`; if (!bins.has(k)) bins.set(k, []); bins.get(k).push(s); } }
+  const near = (lat, lon) => {
+    const out = [], x = Math.floor(lon / B), y = Math.floor(lat / B), kx = 111320 * Math.cos((lat * Math.PI) / 180);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const s of bins.get(`${x + i},${y + j}`) || []) { const m = Math.hypot((s.lon - lon) * kx, (s.lat - lat) * 110600); if (m <= SEARCH_M) out.push({ s, d: m }); }
+    return out.sort((a, b) => a.d - b.d);
+  };
+  const at = (lat, lon) => {
+    const n = near(lat, lon);
+    if (!n.length) return null;
+    const dug = n.filter(p => p.s.dug), use = dug.length && dug.length < n.length && dug[0].d <= Math.max(8000, n[0].d * 2) ? dug : n;
+    return blend(use, d.lastM, 6000).low;
+  };
+  return { at, stations: d.stations.filter(s => s.recent && s.low != null) };
+}
+
 /** Compact record of an estimate, stored with a site check (metres). */
 const r2 = v => +v.toFixed(2);
 export const estimateSnapshot = e => e && {
@@ -278,9 +298,10 @@ const bare = m => fmtDepth(m).replace(/ (ft|m)$/, '');
 
 export function summaryHtml(e) {
   const dp = e.deep;
-  const t = e.trend == null || Math.abs(e.trend) < 0.15 ? '' : ` The water table is <b>${e.trend > 0 ? 'falling' : 'rising'}</b> by about ${fmtRate(e.trend)} a year.`;
-  return `<p class="gw-sum">${e.layered ? 'In open wells nearby, water' : 'Water'} stands about <b>${fmtDepth(e.high)}</b> below ground after the rains and <b>${fmtDepth(e.low)}</b> in summer.${e.deep5 > e.low + 0.5 ? ` In the driest month of the last 5 years it went down to <b>${fmtDepth(e.deep5)}</b>.` : ''}${t}</p>
-    ${dp ? `<p class="gw-sum">In government <b>borewells</b> nearby (up to ${fmtDepth(dp.reach)} deep), water stands at about <b>${fmtDepth(dp.high)}</b> after the rains and <b>${fmtDepth(dp.low)}</b> in summer${dp.deep5 > dp.low + 0.5 ? `, and fell to <b>${fmtDepth(dp.deep5)}</b> in the driest month of 5 years` : ''}.</p>` : ''}
+  const t = e.trend == null || Math.abs(e.trend) < 0.15 ? '' : `<p class="small" style="margin:4px 0">Water table ${e.trend > 0 ? 'falling' : 'rising'} ~${fmtRate(e.trend)} a year.</p>`;
+  const row = (name, x) => `<tr><td>${name}</td><td><b>${fmtDepth(x.high)}</b></td><td><b>${fmtDepth(x.low)}</b></td><td>${fmtDepth(Math.max(x.deep5, x.low))}</td></tr>`;
+  return `<table class="cmp"><thead><tr><th>Water below ground</th><th>After rains</th><th>Summer</th><th>Driest</th></tr></thead><tbody>
+    ${row(e.layered ? 'Open wells' : 'Govt wells', e)}${dp ? row(`Govt bores (to ${fmtDepth(dp.reach)})`, dp) : ''}</tbody></table>${t}
     <div class="small muted">From ${plural(e.picks.length, e.layered ? 'open well' : 'government well')} within ${fmtDist(e.far)} (nearest ${fmtDist(e.nearest)})${dp ? ` and ${plural(dp.picks.length, 'borewell')} within ${fmtDist(dp.far)}` : ''} · coverage: <b class="conf-${e.conf.toLowerCase()}">${e.conf}</b> · readings to ${monthName(e.lastM)}</div>`;
 }
 
@@ -319,40 +340,6 @@ function crackZones(e, recs, wb, dmax) {
   const bot = Math.min(dmax, Math.max(dp ? dp.reach : CRACK_DEFAULT_M, wb + 15));
   const deepest = Math.max(0, ...recs.flatMap(r => (r.strikes || []).map(x => x.d)));
   return { bot, deepest, wet: dp ? dp.low : e.low, fromBores: !!dp };
-}
-
-/** Crack lines drawn across the rock: many in the cracked zone, few below. A pattern, fixed for each spot. */
-function crackTracks(e, cz, wb, dmax, Y, D, x0, x1) {
-  let seed = (Math.round(Math.abs(e.lat * 7919 + e.lon * 104729) * 1000) >>> 0) || 7;
-  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const out = [];
-  const band = (d0, d1, gap, minLen, skipTop, branch) => {
-    let y = Y(d0) + skipTop + gap * (0.3 + rnd() * 0.5);
-    const yEnd = Y(d1) - 3;
-    while (y < yEnd) {
-      const len = (x1 - x0) * (minLen + rnd() * (1 - minLen)), xs = x0 + rnd() * (x1 - x0 - len);
-      const tilt = (rnd() - 0.5) * 12, n = Math.max(3, Math.round(len / 8));
-      let path = '', pts = [];
-      for (let i = 0; i <= n; i++) {
-        const yy = y + (tilt * i) / n + (i % 2 ? 1 : -1) * (0.8 + rnd() * 1.4);
-        pts.push([xs + (len * i) / n, yy]);
-        path += `${i ? 'L' : 'M'}${pts[i][0].toFixed(1)},${yy.toFixed(1)}`;
-      }
-      if (branch && rnd() < 0.45) { // a short side crack running down from a point on this one
-        const [bx, by] = pts[1 + Math.floor(rnd() * (pts.length - 2))], dx = (rnd() < 0.5 ? -1 : 1) * (8 + rnd() * 14);
-        path += ` M${bx.toFixed(1)},${by.toFixed(1)} L${(bx + dx * 0.5).toFixed(1)},${(by + 3 + rnd() * 3).toFixed(1)} L${(bx + dx).toFixed(1)},${(by + 6 + rnd() * 5).toFixed(1)}`;
-      }
-      const wet = D(y) > cz.wet;
-      out.push(wet
-        ? `<path d="${path}" stroke="#bfdbfe" stroke-width="3.2" fill="none" stroke-linejoin="round"/><path d="${path}" stroke="#1d6fb8" stroke-width="1.4" fill="none" stroke-linejoin="round"/>`
-        : `<path d="${path}" stroke="#6b7280" stroke-width="1.1" fill="none" stroke-linejoin="round"/>`);
-      y += gap * (0.6 + rnd() * 0.9);
-    }
-  };
-  const label = h => (h >= 60 ? 34 : 0); // keep clear of the zone's name
-  band(wb, cz.bot, 9, 0.35, label(Y(cz.bot) - Y(wb)), true);
-  if (dmax > cz.bot) band(cz.bot, dmax, 50, 0.2, label(Y(dmax) - Y(cz.bot)), false);
-  return out.join('');
 }
 
 /** Depth (m) ↔ y. True scale, or square root ("stretch top") so the shallow zones get more room. */
@@ -401,17 +388,17 @@ export function profileSvg(e, recs = []) {
   zone(e.deep5, wb, '#2f7fc1', 'Wet all year', '#fff');
   const cz = hard ? crackZones(e, recs, wb, dmax) : null;
   if (cz) {
-    zone(wb, cz.bot, `url(#frac${k})`, 'Cracked rock', '#1f2937', 'most bore water');
+    zone(wb, cz.bot, '#d3d7dc', 'Cracked zone', '#1f2937', cz.fromBores ? 'depth of govt bores' : 'usual depth');
     zone(cz.bot, dmax, `url(#rock${k})`, 'Deep rock', '#374151', 'fewer cracks');
   } else zone(wb, dmax, `url(#rock${k})`, 'No readings', '#374151', 'below govt wells');
-  const tracks = cz ? crackTracks(e, cz, wb, dmax, Y, D, colX + 3, colR - (dp ? 24 : 3)) : '';
 
   // Water strikes from your records: a blue crack across the column at each depth (thicker = more water)
-  const cracks = recs.flatMap(r => r.strikes || []).filter(s => s.d > 0 && s.d < dmax).map(s => {
+  const cracks = recs.flatMap(r => (r.strikes || []).map(s => ({ ...s, code: r.code }))).filter(s => s.d > 0 && s.d < dmax).map(s => {
     const y = Y(s.d), x1 = colR - (dp ? 22 : 3);
     let p = `M${colX + 3},${f1(y)}`;
     for (let x = colX + 11, i = 0; x <= x1; x += 8, i++) p += ` L${x},${f1(y + (i % 2 ? 2 : -2))}`;
-    return `<path d="${p}" stroke="#0369a1" stroke-width="${f1(1.3 + Math.min(s.q ?? 0.5, 3) * 0.7)}" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`;
+    return `<path d="${p}" stroke="#0369a1" stroke-width="${f1(1.3 + Math.min(s.q ?? 0.5, 3) * 0.7)}" fill="none" stroke-linejoin="round" stroke-linecap="round"/>` +
+      (s.code ? `<text x="${colX + 4}" y="${f1(y - 4)}" font-size="9" font-weight="600" fill="#0c4a6e">${esc(s.code)}</text>` : '');
   }).join('');
 
   // Depth axis, with faint grid lines across the column at each labelled depth
@@ -498,13 +485,12 @@ export function profileSvg(e, recs = []) {
       <pattern id="season${k}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#d8edfb"/><rect width="2.2" height="7" fill="#93c5ea"/></pattern>
       <pattern id="drought${k}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#b9dbf3"/><rect width="2.2" height="7" fill="#6aa9da"/></pattern>
       <pattern id="rock${k}" width="26" height="16" patternUnits="userSpaceOnUse"><rect width="26" height="16" fill="#c3c8cf"/><path d="M0 11 L7 7 L12 10 L18 5 L26 8" stroke="#b0b6be" fill="none" stroke-width="1"/></pattern>
-      <pattern id="frac${k}" width="26" height="16" patternUnits="userSpaceOnUse"><rect width="26" height="16" fill="#d3d7dc"/><path d="M0 11 L7 7 L12 10 L18 5 L26 8" stroke="#bcc2c9" fill="none" stroke-width="1"/></pattern>
     </defs>
     <rect width="${W}" height="${H}" fill="#fff"/>
     <text x="${axisX - 5}" y="${top - 20}" font-size="10" text-anchor="end" fill="#475569">${unit}</text>
     <text x="${mid}" y="${top - 18}" font-size="11" text-anchor="middle" fill="#166534" font-weight="700">Ground level</text>
     ${pipes.length ? `<text x="${W - 4}" y="${top - 18}" font-size="9.5" text-anchor="end" fill="#334155" font-weight="600">Your records</text>` : ''}
-    ${rects.join('')}${tracks}${grid.join('')}${levelLines.join('')}${cracks}
+    ${rects.join('')}${grid.join('')}${levelLines.join('')}${cracks}
     <rect x="${colX}" y="${top - 5}" width="${colW}" height="5" fill="#4d7c0f"/>
     <rect x="${colX}" y="${top}" width="${colW}" height="${ph}" fill="none" stroke="#334155" stroke-width="1"/>
     ${pipe}${boreTicks.join('')}${names.join('')}
@@ -522,17 +508,16 @@ function profileLegend(e, recs) {
   const row = (sw, t) => `<div class="gw-zone"><span class="sw" style="${sw}"></span><div>${t}</div></div>`;
   return `<div class="gw-zones">
     ${row('background:#ecdcb4', `<b>Dry</b> – above the water table even after the rains.`)}
-    ${row('background:repeating-linear-gradient(45deg,#d8edfb 0 4px,#93c5ea 4px 6px)', `<b>Seasonal</b> – the water table rises here after the monsoon and drops back in summer. A pump set in this band will run dry in summer.`)}
-    ${e.deep5 > e.low + 0.5 ? row('background:repeating-linear-gradient(-45deg,#b9dbf3 0 4px,#6aa9da 4px 6px)', `<b>Drought</b> – how far it fell in the driest month of the last 5 years.`) : ''}
-    ${(e.reach || 0) > e.deep5 ? row('background:#2f7fc1', `<b>Wet all year</b> – below the lowest level seen; nearby ${wells} wells (to ${fmtDepth(e.reach)}) had water here every month.`) : ''}
-    ${cz ? `${row('background:#d3d7dc', `<b>Cracked rock</b> – from the top of the rock down to about ${fmtDepth(cz.bot)}${cz.fromBores ? ', the depth of nearby govt borewells (they are drilled until they meet enough cracks)' : ', which most govt borewells in Tamil Nadu stay within'}. In ${esc(e.rock)}, water comes only from cracks (fractures), and most borewell water comes from this zone.`)}
-      ${row('background:#c3c8cf', `<b>Deep rock</b> – fewer cracks; bores find water this deep only at some spots${cz.deepest > cz.bot ? ` (records nearby: water struck as deep as ${fmtDepth(cz.deepest)})` : ''}.`)}
-      ${row('background:#fff;border-top:2px solid #1d6fb8;border-bottom:2px solid #6b7280;border-radius:0', `<b>Crack lines</b> show where cracks are common, not their exact depths – those change from spot to spot. <span style="color:#1d6fb8">Blue</span> = below the summer water level in ${cz.fromBores ? 'govt borewells' : 'nearby wells'} (${fmtDepth(cz.wet)}), so they hold water; <span style="color:#6b7280">grey</span> = above it, dry in summer.`)}`
-      : row('background:#c3c8cf', `<b>No readings</b> below the government wells. In ${esc(e.rock || 'this formation')}, water-bearing layers can continue deeper.`)}
-    ${dp ? row('background:linear-gradient(#f1f5f9 0 34%,#93c5ea 34% 67%,#2f7fc1 67%);border:1.5px solid #1f2937', `<b>Bore pipe</b> – government borewells nearby (up to ${fmtDepth(dp.reach)} deep): where water stood inside them after the rains, in summer and in the driest month. It is often much deeper than in open wells, because bores draw water from deep cracks and pumping lowers it.`) : ''}
-    ${recs.some(r => r.strikes?.length) ? row('background:#fff;border-bottom:4px solid #0369a1;border-radius:0', `<b>Thick blue zigzags</b> – real cracks: depths where water was struck in your borewell records within 5 km. Thicker = more water.`) : ''}
-    ${e.latest != null ? row('background:#0f766e;clip-path:polygon(0 0,100% 0,50% 90%)', `<b>Now</b> – latest reading blended from the nearby ${wells} wells.`) : ''}
-    ${recs.length ? row('background:#e5e7eb;border:1px solid #475569', `<b>Your records</b> (nearest ${Math.min(3, recs.length)}) – drilled depth; <span style="color:#0ea5e9">●</span> water struck (bigger = more; ringed = main crack feeding the bore), <span style="color:#1d4ed8">▼</span> measured water level, <span style="color:#ea580c">┄</span> how far it falls while pumping (calculated from water level and HP, or measured); red = dry / failed.`) : ''}
+    ${row('background:repeating-linear-gradient(45deg,#d8edfb 0 4px,#93c5ea 4px 6px)', `<b>Seasonal</b> – wet after rains, dry in summer.`)}
+    ${e.deep5 > e.low + 0.5 ? row('background:repeating-linear-gradient(-45deg,#b9dbf3 0 4px,#6aa9da 4px 6px)', `<b>Drought</b> – lowest in 5 years.`) : ''}
+    ${(e.reach || 0) > e.deep5 ? row('background:#2f7fc1', `<b>Wet all year</b> – in ${wells} wells to ${fmtDepth(e.reach)}.`) : ''}
+    ${cz ? `${row('background:#d3d7dc', `<b>Cracked zone</b> – to ~${fmtDepth(cz.bot)}${cz.fromBores ? ' (govt bores nearby)' : ''}. Most bore water comes from here.`)}
+      ${row('background:#c3c8cf', `<b>Deep rock</b> – fewer cracks${cz.deepest > cz.bot ? `; water struck to ${fmtDepth(cz.deepest)} nearby` : ''}.`)}`
+      : row('background:#c3c8cf', `<b>No readings</b> below the government wells.`)}
+    ${dp ? row('background:linear-gradient(#f1f5f9 0 34%,#93c5ea 34% 67%,#2f7fc1 67%);border:1.5px solid #1f2937', `<b>Bore pipe</b> – water level in govt bores nearby (to ${fmtDepth(dp.reach)}).`) : ''}
+    ${recs.some(r => r.strikes?.length) ? row('background:#fff;border-bottom:4px solid #0369a1;border-radius:0', `<b>Blue zigzags</b> – water struck in recorded bores within 5 km, with the bore's code. Thicker = more water.`) : ''}
+    ${e.latest != null ? row('background:#0f766e;clip-path:polygon(0 0,100% 0,50% 90%)', `<b>Now</b> – latest reading.`) : ''}
+    ${recs.length ? row('background:#e5e7eb;border:1px solid #475569', `<b>Your bores</b> – <span style="color:#0ea5e9">●</span> water struck, <span style="color:#1d4ed8">▼</span> level, <span style="color:#ea580c">┄</span> level while pumping; red = dry.`) : ''}
   </div>`;
 }
 

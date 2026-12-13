@@ -1,10 +1,20 @@
-// The Tools menu: every calculator and planner in one list, opened from the Land and Borewell home sheets.
+// The Tools menu: every calculator and planner in one list, opened from the Tools tab.
 // The water tools ask nothing: each finds its own place (placeNow in bore.js) and opens on its result.
 import { popover, esc, icon, $$ } from './ui.js';
-import { checkSite, depthHere, flowFrom, pumpFrom, waterTodayFrom, lowWaterFrom, sizingFrom, costHere } from './bore.js';
-import { openBestSpot } from './bestspot.js';
+import { placeNow, checkSite, depthHere, flowFrom, pumpFrom, waterTodayFrom, lowWaterFrom, sizingFrom, costHere } from './bore.js';
+import { savedHere } from './bestspot.js';
+import { openField, lookup } from './land.js';
 import { startDrillLog } from './drilllog.js';
+import { openHarvest } from './harvest.js';
+import { startWalk } from './walk.js';
 
+/** The analysis of the land in the middle of the map, or where you stand. */
+async function analyseHere() {
+  const at = await placeNow(), own = await savedHere(at);
+  if (own) openField(own); else lookup(at.lat, at.lon, { acc: at.acc });
+}
+
+// [icon, name, what it is for, what it does]
 const tools = () => [
   ['Run the motor', [
     ['rain', 'Water today', 'Rain or motor? What each crop needs today', waterTodayFrom],
@@ -13,10 +23,14 @@ const tools = () => [
     ['bolt', 'Pipe, cable & solar', 'Right sizes for this bore and motor', sizingFrom],
   ]],
   ['Find the place', [
-    ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', () => openBestSpot()],
+    ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', analyseHere],
     ['target', 'Check one site', 'Rates a single point for a new bore', checkSite],
     ['drop', 'Water depth', 'How deep water stands, layer by layer', depthHere],
     ['nav', 'Water flow map', 'Which way underground water moves', flowFrom],
+  ]],
+  ['Land and rain', [
+    ['gps', 'Walk my land', 'Measures its area as you walk round it', startWalk],
+    ['rain', 'Save rain water', 'Recharge pit and farm pond sizes for a field', () => openHarvest()],
   ]],
   ['Drill', [
     ['chart', 'Drilling cost', 'Cost at each depth, with your own rates', costHere],
@@ -24,15 +38,9 @@ const tools = () => [
   ]],
 ];
 
-let toBore = async () => {};
-/** `bore()` switches the app to Borewell mode, where the tools work. */
-export function initTools({ bore }) { toBore = bore; }
-
 export function openTools() {
   const TOOLS = tools(), flat = TOOLS.flatMap(([, list]) => list);
   const p = popover(`<h3>Tools</h3>${TOOLS.map(([head, list]) => `<div class="section-title">${esc(head)}</div><ul class="menu-list">${list.map(t => `<li><button data-t="${flat.indexOf(t)}">${icon(t[0])}<span><b>${esc(t[1])}</b><br><span class="small muted">${esc(t[2])}</span></span></button></li>`).join('')}</ul>`).join('')}`);
   p.el.classList.add('tools-pop');
-  $$('[data-t]', p.el).forEach(b => { b.onclick = () => { p.close(); setTimeout(async () => { await toBore(); flat[+b.dataset.t][3](); }, 60); }; });
+  $$('[data-t]', p.el).forEach(b => { b.onclick = () => { p.close(); setTimeout(flat[+b.dataset.t][3], 60); }; });
 }
-/** Best drilling spots in a land already chosen (from the Land screens). */
-export async function bestSpotIn(geometry, name) { await toBore(); openBestSpot(geometry, name); }
