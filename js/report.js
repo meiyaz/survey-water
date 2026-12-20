@@ -247,12 +247,27 @@ export async function openSitesCompare(sites, { title = 'Compare sites', onOpen 
     const nums = v.filter(x => x != null), hi = Math.max(...nums), lo = Math.min(...nums);
     const best = better && nums.length >= 2 && hi - lo > gap ? (better === 'hi' ? hi : lo) : null;
     const good = x => best != null && Math.abs(x - best) <= gap / 2;
-    return { cells: v.map(x => (x == null ? '<td class="muted">–</td>' : `<td class="${good(x) ? 'best' : ''}">${fmt(x)}</td>`)), same: nums.length === n && new Set(nums.map(x => fmt(x))).size === 1, any: nums.length > 0 };
+    // One cell for all when they match, or differ by less than means anything (then shown as a range)
+    const one = nums.length === n && (new Set(nums.map(x => fmt(x))).size === 1 || (gap > 0 && hi - lo <= gap));
+    const span = fmt(lo) === fmt(hi) ? fmt(lo) : `<span class="s">${fmt(lo)}</span> – <span class="s">${fmt(hi)}</span>`;
+    return { cells: one ? [`<td class="same" colspan="${n}">${span}</td>`] : v.map(x => (x == null ? '<td class="muted">–</td>' : `<td class="${good(x) ? 'best' : ''}">${fmt(x)}</td>`)), same: one, any: nums.length > 0 };
   };
-  const rows = [
+  const acres = ha => { const a = ha * 2.471; return `${a < 250 ? Math.round(a) : Math.round(a / 10) * 10} acres`; };
+  // What the ground itself says at each spot: these change over tens of metres
+  const spot = [
     ['Map score', val(x => x.clue?.score, v => `${v}/100`, 'hi', 2)],
+    ['Summer green', val(x => x.clue?.green, v => (v >= 0.42 ? 'Green' : v >= 0.28 ? 'Part green' : 'Dry') + ` ${Math.round(v * 100)}`, 'hi', 0.03)],
+    ['Ground height', val(x => x.clue?.h, v => `${Math.round(v)} m`, 'lo', 1)],
+    ['Lower than around', val(x => x.clue?.low, v => `${v >= 0 ? '' : '−'}${Math.abs(v).toFixed(1)} m`, 'hi', 0.5)],
+    ['Land draining in', val(x => (x.clue?.ha != null ? Math.log10(1 + x.clue.ha) : null), v => acres(10 ** v - 1), 'hi', 0.3)],
+    ['Slope', val(x => (rs.some(y => y.clue?.slope > 3) ? x.clue?.slope : null), v => `${Math.round(v)}°`, 'lo', 2)],
     ['Crack line', val(x => (x.clue?.crack && x.clue.crack.d < 1000 ? x.clue.crack.d : null), v => `${Math.round(v / 10) * 10} m`, 'lo', 40)],
+    ['Crack crossing', val(x => (x.clue?.cross && x.clue.cross.d < 1000 ? x.clue.cross.d : null), v => `${Math.round(v / 10) * 10} m`, 'lo', 40)],
     ['Your crack', val(x => x.s.crack?.d, ftm)],
+    ['Nearest bore', val(x => x.near?.dist, v => `${Math.round(v)} m`)],
+  ].filter(([, v]) => v.any);
+  // From government bores kilometres away: for sites close together these come out the same
+  const area = [
     ['Water 1', val(x => x.r?.sources[0]?.d, ftm)],
     ['Water 2', val(x => x.r?.sources[1]?.d, ftm)],
     ['Water 3', val(x => x.r?.sources[2]?.d, ftm)],
@@ -261,17 +276,27 @@ export async function openSitesCompare(sites, { title = 'Compare sites', onOpen 
     ['Dry bores', val(x => (x.r?.dry ? x.r.dry.k / x.r.dry.n : null), v => `${Math.round(v * 100)}%`, 'lo', 0.1)],
     ['Salt (EC)', val(x => x.r?.ec, v => `${Math.round(v)}`, 'lo', 150)],
     ['Summer level', val(x => x.r?.summer, ftm, 'lo', 3)],
-    ['Nearest bore', val(x => x.near?.dist, v => `${Math.round(v)} m`)],
   ].filter(([, v]) => v.any);
-  const govt = rows.filter(([k]) => ['Water 1', 'Drill to', 'Water', 'Salt (EC)'].includes(k));
-  const allSame = govt.length && govt.every(([, v]) => v.same);
+  const allSame = area.length && area.every(([, v]) => v.same);
   const ranked = rs.map((x, i) => ({ i, sc: x.clue?.score ?? null })).filter(x => x.sc != null).sort((a, b) => b.sc - a.sc);
-  const top = ranked.length >= 2 && ranked[0].sc > ranked[1].sc ? rs[ranked[0].i].s.label : null;
+  // The sites within 3 points of the best, and why they lead: the part of the map score where they are most ahead of the rest
+  const WHY = { green: 'greener in summer', crack: 'nearer a crack line', land: 'lower ground, more land drains to it', form: 'rock weathered deeper' };
+  let verdict = '';
+  if (ranked.length >= 2) {
+    const topI = ranked.filter(x => x.sc >= ranked[0].sc - 3).map(x => x.i), rest = ranked.filter(x => !topI.includes(x.i)).map(x => x.i);
+    const mean = (ids, k) => ids.reduce((s, i) => s + (rs[i].clue.parts?.[k] ?? 0), 0) / ids.length;
+    const part = Object.keys(WHY).map(k => [k, mean(topI, k) - mean(rest, k)]).sort((p, q) => q[1] - p[1])[0];
+    verdict = !rest.length ? '<p class="pc-line">The map scores are within 3 points: too close to choose by the map alone.</p>'
+      : `<p class="pc-line">Best on the map: <b>${esc(topI.map(i => rs[i].s.label).join(', '))}</b> (${WHY[part[0]]}).</p>`;
+  }
+  const rowsHtml = list => list.map(([k, v]) => `<tr><th>${k}</th>${v.cells.join('')}</tr>`).join('');
+  const noOwn = !rs.some(x => x.s.crack || x.near);
   pn.body.innerHTML = `<div class="cmp-wrap"><table class="gw-table cmp-rep"><thead><tr><th></th>${rs.map((x, i) => `<th><button class="linkish" data-open="${i}">${esc(x.s.label)}</button></th>`).join('')}</tr></thead>
-    <tbody>${rows.map(([k, v]) => `<tr><th>${k}</th>${v.cells.join('')}</tr>`).join('')}</tbody></table></div>
-    <div class="gw-profile">${compareSvg(rs)}</div>
-    ${top ? `<p class="pc-line"><b>${esc(top)}</b> has the best map score.</p>` : ''}
-    ${allSame ? '<p class="small muted">Govt test bores are kilometres away, so their rows are the same for sites this close. Map score, crack lines and your own bores tell them apart.</p>' : ''}
+    <tbody>${rowsHtml(spot)}
+    ${area.length ? `<tr class="grp"><th colspan="${n + 1}">${allSame ? 'Same at all sites (govt bores, km away)' : 'From govt bores, km away'}</th></tr>${rowsHtml(area)}` : ''}</tbody></table></div>
+    ${allSame && !rs.some(x => x.s.crack) ? '' : `<div class="gw-profile">${compareSvg(rs)}</div>`}
+    ${verdict}
+    ${allSame && noOwn ? '<p class="small muted">No public map tells depth 100 m apart. Record where water came in at 3 of your drilled bores near here: then each site gets its own crack depth.</p>' : ''}
     <p class="small muted">Green = better. Tap a site's name for its full report.</p>`;
   $$('[data-open]', pn.body).forEach(b => { b.onclick = () => onOpen?.(rs[+b.dataset.open].s, pn); });
 }
