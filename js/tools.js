@@ -1,7 +1,7 @@
 // The Tools menu: every calculator and planner in one list, opened from the Tools tab.
 // The water tools ask nothing: each finds its own place (placeNow in bore.js) and opens on its result.
 import { popover, esc, icon, $$ } from './ui.js';
-import { placeNow, checkSite, reportHere, depthHere, flowFrom, pumpFrom, waterTodayFrom, lowWaterFrom, sizingFrom, costHere } from './bore.js';
+import { placeNow, checkSite, reportHere, compareHere, flowFrom, pumpFrom, waterTodayFrom, lowWaterFrom, sizingFrom, costHere } from './bore.js';
 import { savedHere } from './bestspot.js';
 import { openField, lookup } from './land.js';
 import { startDrillLog } from './drilllog.js';
@@ -23,10 +23,10 @@ const tools = () => [
     ['bolt', 'Pipe, cable & solar', 'Right sizes for this bore and motor', sizingFrom],
   ]],
   ['Find the place', [
-    ['doc', 'Water report', 'Water depths, drill depth, yield and salt', reportHere],
+    ['doc', 'Water report', 'Where water comes in and stands, drill depth, yield, salt', reportHere],
+    ['chart', 'Compare sites', 'Your sites and bores side by side', compareHere],
     ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', analyseHere],
     ['target', 'Check one site', 'Rates a single point for a new bore', checkSite],
-    ['drop', 'Water depth', 'How deep water stands, layer by layer', depthHere],
     ['nav', 'Water flow map', 'Which way underground water moves', flowFrom],
   ]],
   ['Land and rain', [

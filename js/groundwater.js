@@ -3,10 +3,9 @@
 // with a chart, and a layered depth profile for any point, estimated from the nearest stations.
 // Data: data/gw/, one file per 1-degree square, built by tools/build_groundwater.py.
 import { map, isMeasuring, enableOverlay } from './map.js';
-import { panel, esc, icon, $, toast, shareOrDownload } from './ui.js';
+import { panel, esc, icon, $, toast } from './ui.js';
 import { haversine, fmtDist } from './geo.js';
 import { getSettings, saveSettings } from './db.js';
-import { svgToPng } from './sketch.js';
 
 const GW_DIR = 'data/gw/';
 const FT = 0.3048;
@@ -200,10 +199,10 @@ export async function showStation(s) {
         <dt>Lat, Lon</dt><dd class="mono">${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</dd>
       </dl>
       <p class="note">Depth to water in this government well. After rains and summer: its usual levels in the last 3 years. Source: CGWB or the state, via NWDP.</p>`,
-    foot: `<button class="btn" data-a="maps">${icon('pin')} Google Maps</button><button class="btn water" data-a="profile">${icon('drop')} Depth profile here</button>`,
+    foot: `<button class="btn" data-a="maps">${icon('pin')} Google Maps</button><button class="btn water" data-a="profile">${icon('doc')} Water report here</button>`,
   });
   $('[data-a="maps"]', pn.el).onclick = () => window.open(`https://www.google.com/maps?q=${s.lat},${s.lon}`, '_blank');
-  $('[data-a="profile"]', pn.el).onclick = () => openProfile(s.lat, s.lon, { title: `Water depth at ${s.name || s.code}` });
+  $('[data-a="profile"]', pn.el).onclick = () => import('./bore.js').then(b => b.reportAt(s.lat, s.lon, `Water report · ${s.name || s.code}`));
 }
 
 function chartSvg(s) {
@@ -669,34 +668,25 @@ const wellsList = (head, picks) => `<div class="section-title">${head}</div>
       <div class="s">Water ${bare(s.high)}–${fmtDepth(s.low)} through the year</div></div>
     <div class="r">${fmtDist(d)}</div></li>`).join('')}</ul>`;
 
+const wellsOnMap = (lat, lon) => { enableOverlay('gwlevels'); map.setView([lat, lon], Math.min(Math.max(map.getZoom(), 12), 13)); };
+
 /**
- * Full-screen depth profile for a point. `bores` = your borewell records nearby (see profileSvg);
- * `onRecord(id)` opens one, `onAdd()` starts adding a new one.
+ * The layered depth profile written into `box`: where water stands in wells nearby, tap to read a depth, and the
+ * details below it (folded away when `fold`). Returns {e, svg()} or null when there is no well near.
  */
-export async function openProfile(lat, lon, { title = 'Water depth here', bores: recs = [], onRecord, onAdd, onFlow } = {}) {
+export async function profileInto(box, lat, lon, { bores: recs = [], onRecord, onAdd, onFlow, close = () => {}, fold = false } = {}) {
   await refreshUnit();
-  const pn = panel({
-    title,
-    body: `<div class="loading"><span class="spinner"></span> Reading nearby government wells…</div>`,
-    foot: `<button class="btn" data-a="map">${icon('layers')} Govt wells on map</button><button class="btn water" data-a="share" disabled>${icon('share')} Share image</button>`,
-  });
-  $('[data-a="map"]', pn.el).onclick = () => { pn.close(); enableOverlay('gwlevels'); map.setView([lat, lon], Math.min(Math.max(map.getZoom(), 12), 13)); };
+  box.innerHTML = `<div class="loading"><span class="spinner"></span> Reading nearby government wells…</div>`;
   let e;
   try { e = await estimateAt(lat, lon); }
-  catch (err) { pn.body.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return; }
+  catch (err) { box.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return null; }
   if (!e) {
-    pn.body.innerHTML = `<p class="note">No government observation well with recent readings within ${SEARCH_M / 1000} km of this point. Tap <b>Govt wells on map</b> to see the nearest ones.</p>`;
-    return;
+    box.innerHTML = `<p class="note">No government observation well with recent readings within ${SEARCH_M / 1000} km of this point.</p>`;
+    return null;
   }
   let svg = profileSvg(e, recs);
   const isOn = v => (v ? Math.abs(fromUnit(v) - drillPref) < 0.5 : !drillPref);
-  pn.body.innerHTML = `${summaryHtml(e)}
-    <div class="gw-depthsel"><span>Show to</span><div class="seg" data-g="depth">${DEPTH_CHOICES[unit].map(v => `<button data-v="${v}" class="${isOn(v) ? 'on' : ''}">${v || 'Auto'}</button>`).join('')}</div><span>${unit}</span></div>
-    <div class="gw-depthsel"><span>Scale</span><div class="seg" data-g="scale">${[['true', 'True depth'], ['stretch', 'Stretch top']].map(([v, l]) => `<button data-v="${v}" class="${scaleMode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="gw-profile tappable">${svg}</div>
-    <div class="gw-readout"><div class="gw-ro-text"><span class="muted">Tap the drawing to read the exact depth at any point.</span></div>
-      <div class="gw-ro-btns" hidden><button class="btn small" data-a="up" aria-label="Shallower">▲</button><button class="btn small" data-a="down" aria-label="Deeper">▼</button></div></div>
-    ${profileLegend(e, recs)}
+  const details = `${profileLegend(e, recs)}
     ${onFlow ? `<button class="btn" style="width:100%;margin-bottom:6px" data-a="flow">${icon('nav')} Which way underground water flows here</button>` : ''}
     <div class="section-title">Depth details</div>
     ${depthTable(e, recs)}
@@ -707,10 +697,18 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
     ${wellsList(e.layered ? 'Open (dug) wells used' : 'Government wells used', e.picks)}
     ${e.deep ? wellsList('Government borewells used', e.deep.picks) : ''}
     ${e.dryDug ? `<p class="note">${e.dryDug} nearby dug well${e.dryDug > 1 ? 's' : ''} went dry in the last 3 years, so the summer level was at least that deep there.</p>` : ''}
-    <p class="note warn">This shows where water <b>stands</b>, not where a bore strikes it. For that, open the <b>Water report</b>.</p>`;
+    ${fold ? `<button class="btn" style="width:100%" data-a="map">${icon('layers')} Govt wells on map</button>` : ''}`;
+  box.innerHTML = `${summaryHtml(e)}
+    <div class="gw-depthsel"><span>Show to</span><div class="seg" data-g="depth">${DEPTH_CHOICES[unit].map(v => `<button data-v="${v}" class="${isOn(v) ? 'on' : ''}">${v || 'Auto'}</button>`).join('')}</div><span>${unit}</span></div>
+    <div class="gw-depthsel"><span>Scale</span><div class="seg" data-g="scale">${[['true', 'True depth'], ['stretch', 'Stretch top']].map(([v, l]) => `<button data-v="${v}" class="${scaleMode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="gw-profile tappable">${svg}</div>
+    <div class="gw-readout"><div class="gw-ro-text"><span class="muted">Tap the drawing to read the exact depth at any point.</span></div>
+      <div class="gw-ro-btns" hidden><button class="btn small" data-a="up" aria-label="Shallower">▲</button><button class="btn small" data-a="down" aria-label="Deeper">▼</button></div></div>
+    ${fold ? `<details class="more"><summary>Levels by month, wells used</summary>${details}</details>` : `${details}
+    <p class="note warn">This shows where water <b>stands</b>, not where a bore strikes it. For that, open the <b>Water report</b>.</p>`}`;
 
   // Tap-to-read: a cursor line on the drawing and what that depth means
-  const gp = $('.gw-profile', pn.body), ro = $('.gw-ro-text', pn.body), roBtns = $('.gw-ro-btns', pn.body);
+  const gp = $('.gw-profile', box), ro = $('.gw-ro-text', box), roBtns = $('.gw-ro-btns', box);
   let cur = null;
   const scaleOf = el => depthScale(+el.dataset.top, +el.dataset.ph, +el.dataset.dmax, el.dataset.mode);
   const setCursor = d => {
@@ -731,10 +729,10 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
     setCursor(scaleOf(el).D(pt.matrixTransform(el.getScreenCTM().inverse()).y));
   };
   const nudge = sgn => cur != null && setCursor(cur + sgn * fromUnit(unit === 'm' ? 1 : 5));
-  $('[data-a="up"]', pn.body).onclick = () => nudge(-1);
-  $('[data-a="down"]', pn.body).onclick = () => nudge(1);
+  $('[data-a="up"]', box).onclick = () => nudge(-1);
+  $('[data-a="down"]', box).onclick = () => nudge(1);
   const redraw = () => { svg = profileSvg(e, recs); gp.innerHTML = svg; if (cur != null) setCursor(cur); };
-  pn.body.querySelectorAll('.gw-depthsel button').forEach(b => b.onclick = async () => {
+  box.querySelectorAll('.gw-depthsel button').forEach(b => b.onclick = async () => {
     const g = b.parentElement.dataset.g;
     b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
     if (g === 'depth') { drillPref = +b.dataset.v ? fromUnit(+b.dataset.v) : 0; redraw(); await saveSettings({ profileM: drillPref }); }
@@ -742,17 +740,10 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
   });
 
   const stations = [...e.picks, ...(e.deep?.picks || [])];
-  pn.body.querySelectorAll('li[data-code]').forEach(li => li.onclick = () => showStation(stations.find(p => p.s.code === li.dataset.code).s));
-  if (onRecord) pn.body.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => { pn.close(); onRecord(li.dataset.id); });
-  $('[data-a="addrec"]', pn.body)?.addEventListener('click', () => { pn.close(); onAdd(); });
-  $('[data-a="flow"]', pn.body)?.addEventListener('click', () => { pn.close(); onFlow(); });
-  const sh = $('[data-a="share"]', pn.el);
-  sh.disabled = false;
-  sh.onclick = async () => {
-    try {
-      const file = await svgToPng(svg, 'water-depth-profile.png', 1080, 1572);
-      const deepTxt = e.deep ? `; in govt borewells ${fmtDepth(e.deep.high)}–${fmtDepth(e.deep.low)}` : '';
-      shareOrDownload({ title, text: `${title}: after rains ${fmtDepth(e.high)}, summer ${fmtDepth(e.low)}${deepTxt} (govt wells within ${fmtDist(Math.max(e.far, e.deep?.far || 0))}, ${monthName(e.lastM)})`, file });
-    } catch { toast('Could not make the image'); }
-  };
+  box.querySelectorAll('li[data-code]').forEach(li => li.onclick = () => showStation(stations.find(p => p.s.code === li.dataset.code).s));
+  if (onRecord) box.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => { close(); onRecord(li.dataset.id); });
+  $('[data-a="addrec"]', box)?.addEventListener('click', () => { close(); onAdd(); });
+  $('[data-a="flow"]', box)?.addEventListener('click', () => { close(); onFlow(); });
+  $('[data-a="map"]', box)?.addEventListener('click', () => { close(); wellsOnMap(lat, lon); });
+  return { e, svg: () => svg };
 }

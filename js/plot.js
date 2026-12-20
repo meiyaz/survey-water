@@ -9,7 +9,7 @@ import { rockAt } from './sources.js';
 import { estimateAt, summaryHtml as levelsHtml, profileSvg, fmtDepth } from './groundwater.js';
 import { openCompare } from './compare.js';
 import { strikesOf, showYield } from './bore.js';
-import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, boreAnalysis, reportAt, depthAt, flowAt, pumpAt, STATUS } from './bore.js';
+import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, boreAnalysis, reportAt, compareSites, flowAt, pumpAt, STATUS } from './bore.js';
 import { rainLost, openHarvest } from './harvest.js';
 import { lphToInch } from './pumpcalc.js';
 import { costAt, getCostRates, openDrillCost } from './drillcost.js';
@@ -101,7 +101,8 @@ function fill(c, b, alive) {
     ${flat ? '<p class="pc-line"><b>Nearly equal.</b> Maps cannot tell points this close apart: go by your bores and a survey.</p>' : ''}
     ${a.spots.map((p, i) => `<div class="pl-spot" data-spot="${i}"><span class="bs-n">${i + 1}</span><div class="grow"><b>${p.score ?? '–'} out of 100</b>
       <ul class="bs-r">${reasons(p, a).slice(0, 4).map(([s, t]) => `<li><b class="${s === '+' ? 'g' : s === '–' ? 'r' : ''}">${s}</b><span>${esc(t)}</span></li>`).join('')}</ul>
-      <div class="row"><button class="btn small" data-walk="${i}">${icon('nav')} Save and walk there</button><button class="btn small" data-check="${i}">${icon('site')} Full check</button></div></div></div>`).join('')}`;
+      <div class="row"><button class="btn small" data-walk="${i}">${icon('nav')} Save and walk there</button><button class="btn small" data-check="${i}">${icon('site')} Full check</button></div></div></div>`).join('')}
+    ${a.spots.length >= 2 ? `<button class="btn" style="width:100%" data-a="cmpspots">${icon('chart')} Compare the ${a.spots.length} points</button>` : ''}`;
   const rec = async i => {
     const p = a.spots[i], r = { id: uid(), code: nextCode('SITE'), name: `${c.name}, point ${i + 1}`, owner: 'mine', status: 'candidate', lat: p.lat, lon: p.lon, acc: null, method: 'map',
       notes: `Borewell point ${i + 1} of ${a.spots.length}, ${p.score} out of 100:\n${reasons(p, a).map(([s, t]) => `${s} ${t}`).join('\n')}`, createdAt: Date.now(), updatedAt: Date.now() };
@@ -109,6 +110,7 @@ function fill(c, b, alive) {
     return r;
   };
   $('[data-a="cmp"]', b)?.addEventListener('click', () => openCompare(mineNear(a), { back: c.again }));
+  $('[data-a="cmpspots"]', b)?.addEventListener('click', () => compareSites(a.spots.map((p, i) => ({ lat: p.lat, lon: p.lon, label: `Point ${i + 1}`, id: null })), `Compare points · ${c.name}`));
   $$('[data-id]', $('#plMine', b) || document.createElement('div')).forEach(li => { li.onclick = () => showWell(li.dataset.id, { fly: true }); });
   $$('[data-walk]', b).forEach(x => { x.onclick = async () => { const r = await rec(+x.dataset.walk); toast(`${r.code} saved. Tap Find it to walk there`, 4500); showWell(r.id, { fly: true }); }; });
   $$('[data-check]', b).forEach(x => { x.onclick = () => { const p = a.spots[+x.dataset.check]; runSiteCheck(p.lat, p.lon, { pos: { lat: p.lat, lon: p.lon, acc: null, method: 'map' }, onBack: c.again }); }; });
@@ -136,10 +138,9 @@ async function more(c, b, alive) {
   });
   Promise.all([r.gw, r.recs]).then(([gw, recs]) => {
     const el = put('#plDeep', gw ? `${levelsHtml(gw)}
-      <div class="gw-profile">${profileSvg(gw, recs)}</div><button class="btn water" style="width:100%;margin-bottom:6px" data-a="report">${icon('doc')} Water report</button><div class="row"><button class="btn" data-a="depth">${icon('drop')} Full depth profile</button><button class="btn" data-a="flow">${icon('nav')} Water flow map</button></div>`
+      <div class="gw-profile">${profileSvg(gw, recs)}</div><div class="row"><button class="btn water" data-a="report">${icon('doc')} Water report</button><button class="btn" data-a="flow">${icon('nav')} Water flow map</button></div>`
       : `<p class="hint">No government water-level well with recent readings within 15 km.</p><button class="btn" style="width:100%" data-a="flow">${icon('nav')} Water flow map</button>`);
     if (!el) return;
-    $('[data-a="depth"]', el)?.addEventListener('click', () => depthAt(at.lat, at.lon, `Water depth in ${c.name}`));
     $('[data-a="report"]', el)?.addEventListener('click', () => reportAt(at.lat, at.lon, `Water report · ${c.name}`));
     $('[data-a="flow"]', el).onclick = () => flowAt(at.lat, at.lon, c.name, c.again);
     const near = recs.filter(x => x.dist <= 5000).slice(0, 5), mine = getWells();

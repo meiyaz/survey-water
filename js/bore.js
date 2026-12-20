@@ -1,10 +1,10 @@
 // Borewells: precise GPS marking, records, readings, photos, guide-to, new-site check.
 // Borewells are located purely by coordinates (no survey-number linkage).
 import { openCompare, boreGroup, boreGroups, crackAt } from './compare.js';
-import { openReport } from './report.js';
+import { openReport, openSitesCompare } from './report.js';
 import { map, fitBounds, flyTo, getLastFix, nextFix, pickOnMap, enableOverlay, isMeasuring } from './map.js';
 import { siteContext, prospectFromLandform } from './sources.js';
-import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg, openProfile, fmtDepth as gwDepth, trendText } from './groundwater.js';
+import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg, fmtDepth as gwDepth, trendText } from './groundwater.js';
 import { db, uid, getSettings } from './db.js';
 import { analyse as analysePumpTest, openPumpTest } from './pumptest.js';
 import { openFlowMap } from './flowmap.js';
@@ -12,7 +12,7 @@ import { openPumpCalc, quickAnalysis, analysisFor, summaryHtml as pumpSummaryHtm
 import { openDrillLog, readLog, stripSvg } from './drilllog.js';
 import { openDrillCost } from './drillcost.js';
 import { landResume, landsHtml, bindLands } from './land.js';
-import { clueTile, tileOf, clueReasons } from './clues.js';
+import { clueTile, tileOf, clueReasons, within } from './clues.js';
 import { startWalk } from './walk.js';
 import { setTab } from './app.js';
 import { openWaterToday } from './watertoday.js';
@@ -352,22 +352,50 @@ export async function boreAnalysis(at) {
 }
 
 const SPOT = { bore: w => w.status !== 'recharge', near: 80 }, MOTOR = { bore: inUse };
-export async function depthHere() {
-  const at = await placeNow(SPOT);
-  openProfile(at.lat, at.lon, await profileOpts(at.lat, at.lon, at.w?.id, `Water depth ${at.w ? `at ${at.label}` : at.how === 'gps' ? at.label : `at ${at.label}`}`));
-}
 export async function flowFrom() {
   const at = await placeNow(SPOT);
   openFlowMap(at.lat, at.lon, { title: at.w ? at.label : at.how === 'gps' ? 'Where you are' : 'This spot', onClose: () => (at.w ? showWell(at.w.id) : boreHome()) });
 }
 /** The same tools for a point already chosen (the land screen). */
-export const depthAt = async (lat, lon, title) => openProfile(lat, lon, await profileOpts(lat, lon, null, title));
-/** The water report for a point, with your bores nearby and the crack they share. */
+/**
+ * The water report for a point: where water comes in and where it stands, with your bores nearby and the crack
+ * they share. Its Compare button sets it beside your sites and bores within 1 km.
+ */
 export async function reportAt(lat, lon, title = 'Water report', firstId = null) {
-  const [own, crack] = await Promise.all([nearbyRecords(lat, lon, firstId), crackAt(lat, lon).catch(() => null)]);
-  openReport(lat, lon, { title, own, crack });
+  const [profile, crack] = await Promise.all([profileOpts(lat, lon, firstId, title), crackAt(lat, lon).catch(() => null)]);
+  openReport(lat, lon, { title, own: profile.bores, crack, profile, onCompare: pn => compareNear(lat, lon, firstId, () => pn.close()) });
 }
 export async function reportHere() { const at = await placeNow(SPOT); reportAt(at.lat, at.lon, `Water report · ${at.w ? at.label : at.how === 'gps' ? 'here' : 'this spot'}`, at.w?.id); }
+
+/* ---------- Sites side by side ---------- */
+/** Your candidate sites and bores within 1 km of a point, nearest first. */
+const sitesNear = (lat, lon, r = 1000) => wells.filter(w => w.status !== 'recharge').map(w => ({ w, d: haversine([lat, lon], [w.lat, w.lon]) }))
+  .filter(x => x.d <= r).sort((a, b) => a.d - b.d).map(x => x.w);
+/** Compares points [{lat, lon, label, id}]: each gets its own report, your bores near it, and the map score. */
+export async function compareSites(points, title = 'Compare sites') {
+  const list = await Promise.all(points.map(async p => ({
+    ...p, own: await nearbyRecords(p.lat, p.lon, p.id), crack: await crackAt(p.lat, p.lon).catch(() => null),
+    clue: within(15000, clueTile(...tileOf(p.lat, p.lon))).then(t => t.at(p.lat, p.lon)).catch(() => null),
+  })));
+  openSitesCompare(list, { title, onOpen: s => reportAt(s.lat, s.lon, `Water report · ${s.label}`, s.id) });
+}
+/** This point beside your sites and bores within 1 km (up to 5 in all). Nothing is asked. */
+async function compareNear(lat, lon, firstId, closeFirst = () => {}) {
+  const here = firstId ? wells.find(w => w.id === firstId) : null;
+  const others = sitesNear(lat, lon).filter(w => w.id !== firstId && haversine([lat, lon], [w.lat, w.lon]) > 3).slice(0, here ? 4 : 4);
+  if (!others.length) { toast('No other site or bore of yours within 1 km. Save sites (Check one site → Save) to compare them.', 5000); return; }
+  closeFirst();
+  compareSites([here ? { lat: here.lat, lon: here.lon, label: here.code, id: here.id } : { lat, lon, label: 'This spot', id: null },
+    ...others.map(w => ({ lat: w.lat, lon: w.lon, label: w.code, id: w.id }))]);
+}
+/** Tools: the sites on screen, or around the middle of the map / where you are. */
+export async function compareHere() {
+  const at = await placeNow(SPOT);
+  const onScreen = wells.filter(w => w.status !== 'recharge' && map.getBounds().contains([w.lat, w.lon]));
+  const pick = (onScreen.length >= 2 && onScreen.length <= 5 ? onScreen : sitesNear(at.lat, at.lon)).slice(0, 5);
+  if (pick.length < 2) { toast('Save at least two sites or bores within 1 km (Check one site → Save) to compare them.', 5000); return; }
+  compareSites(pick.map(w => ({ lat: w.lat, lon: w.lon, label: w.code, id: w.id })));
+}
 export const flowAt = (lat, lon, title, onClose) => openFlowMap(lat, lon, { title, onClose });
 export const pumpAt = (lat, lon) => openPump({}, lat, lon);
 export async function pumpFrom() { const at = await placeNow(MOTOR); openPump(at.w || {}, at.lat, at.lon); }
@@ -555,7 +583,6 @@ export async function showWell(id, { fly = false } = {}) {
     <div class="row">
       ${cand ? `<button class="btn" data-a="recheck">${icon('site')} Re-check site</button>` : ''}
       <button class="btn water" data-a="report">${icon('doc')} Water report</button>
-      <button class="btn" data-a="depth">${icon('drop')} Water depth</button>
       <button class="btn" data-a="share">${icon('share')} Share</button>
       <button class="btn danger" data-a="del">${icon('trash')} Delete</button>
     </div>`, 'half');
@@ -569,7 +596,6 @@ export async function showWell(id, { fly = false } = {}) {
   b.querySelector('[data-a="copy"]').onclick = e => { e.preventDefault(); copyText(fmtLatLon(w.lat, w.lon, 7)); };
   b.querySelector('[data-a="reading"]')?.addEventListener('click', () => addReading(w));
   b.querySelector('[data-a="recheck"]')?.addEventListener('click', () => runSiteCheck(w.lat, w.lon, { acc: w.acc, existing: w }));
-  b.querySelector('[data-a="depth"]').onclick = async () => openProfile(w.lat, w.lon, await profileOpts(w.lat, w.lon, w.id, `Water depth at ${w.code}`));
   b.querySelector('[data-a="report"]').onclick = () => reportAt(w.lat, w.lon, `Water report · ${w.code}`, w.id);
   b.querySelector('[data-a="flow"]').onclick = () => openFlowMap(w.lat, w.lon, { title: `${w.code}${w.name ? ` · ${w.name}` : ''}`, onClose: () => showWell(w.id) });
   b.querySelector('[data-a="cmp"]')?.addEventListener('click', () => openCompare(boreGroup(w), { back: () => showWell(w.id) }));
@@ -816,7 +842,7 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
     ${existing || onBack ? '' : `<button class="btn" style="width:100%;margin-top:8px" data-a="exact">${icon('gps')} Check the exact spot where I stand</button><p class="small muted" style="margin:6px 0 0">This is for the purple mark on the map. For another place, move the map there and tap Check site again.</p>`}
     <div class="section-title">Water depth here</div>
     ${gw ? `${gwSummaryHtml(gw)}<div class="gw-profile">${profileSvg(gw, bores)}</div>
-      <button class="btn" style="width:100%" data-a="depth">${icon('drop')} Full depth profile & wells used</button>`
+      <button class="btn" style="width:100%" data-a="depth">${icon('drop')} Full report & wells used</button>`
     : '<p class="hint">No government water-level well with recent readings within 15 km.</p>'}
     <div class="row" style="margin-top:8px"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button><button class="btn" data-a="pcalc">${icon('chart')} Pump analysis</button></div>
     <dl class="kv card">
@@ -839,7 +865,7 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
   b.querySelector('[data-a="gwp"]').onclick = () => enableOverlay('gwp', true);
   b.querySelector('[data-a="report"]').onclick = () => reportAt(lat, lon, 'Water report · this site', existing?.id);
   b.querySelector('[data-a="exact"]')?.addEventListener('click', async () => { cleanup(); const p = await captureGps('Check this spot'); if (p) runSiteCheck(p.lat, p.lon, { acc: p.acc, pos: p }); else boreHome(); });
-  b.querySelector('[data-a="depth"]')?.addEventListener('click', async () => openProfile(lat, lon, { ...(await profileOpts(lat, lon, null, 'Water depth at this site')), bores }));
+  b.querySelector('[data-a="depth"]')?.addEventListener('click', () => reportAt(lat, lon, 'Water report · this site', existing?.id));
   b.querySelector('[data-a="flow"]').onclick = () => { cleanup(); openFlowMap(lat, lon, { title: 'This site', onClose: () => runSiteCheck(lat, lon, { acc, pos, existing, onBack }) }); };
   b.querySelector('[data-a="pcalc"]').onclick = () => openPump(existing || { site }, lat, lon);
   b.querySelector('[data-a="save"]').onclick = async () => {

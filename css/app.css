@@ -498,3 +498,16 @@ table.cmp select { font-size: 13px; padding: 2px; max-width: 110px; }
 .tag.ok { background: #e0f2fe; color: #075985; }
 .tag.warn { background: #ffedd5; color: #9a3412; }
 .tag.bad { background: #fee2e2; color: #991b1b; }
+
+/* Compare sites */
+.cmp-wrap { overflow-x: auto; margin: 0 -4px; }
+.gw-table.cmp-rep { min-width: 100%; font-size: 13.5px; }
+.gw-table.cmp-rep th, .gw-table.cmp-rep td { padding: 6px 5px; white-space: nowrap; }
+.gw-table.cmp-rep thead th { font-size: 13px; color: var(--ink, #0f172a); }
+.gw-table.cmp-rep td, .gw-table.cmp-rep td:nth-child(3) { font-weight: 600; color: inherit; font-size: 13.5px; }
+.gw-table.cmp-rep td.muted { color: #94a3b8; }
+.gw-table.cmp-rep td.best { background: #dcfce7; color: #166534; font-weight: 800; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: #0369a1; text-decoration: underline; cursor: pointer; }
+details.more { margin: 6px 0 4px; }
+details.more > summary { cursor: pointer; font-weight: 600; color: #0369a1; padding: 8px 0; }
+.gw-table.cmp-rep tbody th { white-space: normal; max-width: 96px; font-size: 12.5px; line-height: 1.25; }

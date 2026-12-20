@@ -3,9 +3,9 @@
 // struck water, its yield and salt; India-WRIS), groundwater quality stations (NWDP), and your own bores nearby,
 // with the crack your bores share (compare.js) counted most.
 // Data: data/bh/, one file per 1-degree square, built by tools/build_logs.py.
-import { panel, esc, icon, $, toast, shareOrDownload } from './ui.js';
+import { panel, esc, icon, $, $$, toast, shareOrDownload } from './ui.js';
 import { haversine, fmtDist } from './geo.js';
-import { estimateAt } from './groundwater.js';
+import { estimateAt, profileInto } from './groundwater.js';
 import { svgToPng } from './sketch.js';
 
 const DIR = 'data/bh/', FT = 0.3048;
@@ -197,17 +197,26 @@ function tableHtml(r) {
   </tbody></table>`;
 }
 
-/** Opens the report for a point. `own`/`crack`: see reportAt. */
-export async function openReport(lat, lon, { title = 'Water report', own = [], crack = null } = {}) {
+/**
+ * Opens the report for a point: where water comes in (drilled bores), then where it stands (wells nearby).
+ * `own`/`crack`: see reportAt. `profile`: options for the levels part (groundwater.js profileInto).
+ * `onCompare`: shows a button that compares this point with sites nearby.
+ */
+export async function openReport(lat, lon, { title = 'Water report', own = [], crack = null, profile = {}, onCompare } = {}) {
   const pn = panel({ title, body: '<div class="loading"><span class="spinner"></span> Reading drilled bores nearby…</div>',
-    foot: `<button class="btn water" data-a="share" disabled>${icon('share')} Share</button>` });
+    foot: `${onCompare ? `<button class="btn" data-a="cmp">${icon('chart')} Compare sites</button>` : ''}<button class="btn water" data-a="share" disabled>${icon('share')} Share</button>` });
+  if (onCompare) $('[data-a="cmp"]', pn.el).onclick = () => onCompare(pn);
   let r;
-  try { r = await reportAt(lat, lon, { own, crack }); } catch (err) { pn.body.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return; }
-  if (!r) { pn.body.innerHTML = `<p class="note">No government test bore or water sample within ${R_KM} km. Add your own bores nearby (with the depths where water came in) for a report.</p>`; return; }
-  const u = r.used;
-  pn.body.innerHTML = `${tableHtml(r)}
+  try { r = await reportAt(lat, lon, { own, crack }); } catch (err) { r = { err }; }
+  const u = r?.used;
+  pn.body.innerHTML = `${r?.err ? `<p class="note warn">${esc(r.err.message)}</p>` : !r
+    ? `<p class="note">No government test bore or water sample within ${R_KM} km. Add your own bores nearby (with the depths where water came in) for a report.</p>`
+    : `${tableHtml(r)}
     <div class="gw-profile">${reportSvg(r)}</div>
-    <p class="small muted">From ${u.n ? `${u.n} govt test bore${u.n > 1 ? 's' : ''} (nearest ${fmtDist(u.nearest * 1000)})` : 'no govt test bore'}${u.own ? ` and ${u.own} of your bore${u.own > 1 ? 's' : ''}` : ''}${u.crack ? `; your bores' crack at ${ftm(u.crack.d)}` : ''}. Water depths are where bores here struck water: each can be ±10 m off at your spot. Record where water comes in to sharpen it.</p>`;
+    <p class="small muted">${u.n ? `From ${u.n} govt test bore${u.n > 1 ? 's' : ''} (nearest ${fmtDist(u.nearest * 1000)}).` : 'No govt test bore near.'}${u.own ? ` Also ${u.own} of your bores.` : ''}${u.crack ? ` Your bores share a crack at ${ftm(u.crack.d)}.` : ''} Water depths are where bores here struck water: each can be ±10 m off at your spot. Record where water comes in to sharpen it.</p>`}
+    <div class="section-title">Where water stands</div><div class="rep-levels"></div>`;
+  profileInto($('.rep-levels', pn.body), lat, lon, { ...profile, bores: own, fold: true, close: () => pn.close() });
+  if (!r || r.err) return;
   const sh = $('[data-a="share"]', pn.el);
   sh.disabled = false;
   sh.onclick = async () => {
@@ -216,4 +225,76 @@ export async function openReport(lat, lon, { title = 'Water report', own = [], c
       shareOrDownload({ title, text: `${title}: ${r.sources.map((s, i) => `water ${i + 1} at ${ftm(s.d)}`).join(', ')}${r.drill ? `; drill to ${ftm(r.drill)}` : ''}${r.lph ? `; ~${Math.round(r.lph.mid)} L/h` : ''}`, file });
     } catch { toast('Could not make the image'); }
   };
+}
+
+/* ---------- Sites side by side ---------- */
+/**
+ * Compares sites: `sites` = [{label, lat, lon, own, crack, clue}] (clue: the groundwater-map point, or a promise of it).
+ * Rows where one site is clearly better are marked. Government test bores are kilometres apart, so for sites close
+ * together their rows come out the same; then the map score, crack lines and your own bores tell the sites apart.
+ */
+export async function openSitesCompare(sites, { title = 'Compare sites', onOpen } = {}) {
+  const pn = panel({ title, body: '<div class="loading"><span class="spinner"></span> Working out each site…</div>' });
+  const rs = await Promise.all(sites.map(async s => {
+    const [r, clue] = await Promise.all([reportAt(s.lat, s.lon, { own: s.own, crack: s.crack }).catch(() => null), Promise.resolve(s.clue).catch(() => null)]);
+    const near = (s.own || []).filter(x => x.dist > 3).sort((a, b) => a.dist - b.dist)[0] || null; // the nearest other bore of yours
+    return { s, r, clue, near };
+  }));
+  const n = rs.length;
+  // better: 'hi' or 'lo'; gap: the least difference that means something (smaller ones are not marked)
+  const val = (f, fmt, better, gap = 0) => {
+    const v = rs.map(x => { try { return f(x) ?? null; } catch { return null; } });
+    const nums = v.filter(x => x != null), hi = Math.max(...nums), lo = Math.min(...nums);
+    const best = better && nums.length >= 2 && hi - lo > gap ? (better === 'hi' ? hi : lo) : null;
+    const good = x => best != null && Math.abs(x - best) <= gap / 2;
+    return { cells: v.map(x => (x == null ? '<td class="muted">–</td>' : `<td class="${good(x) ? 'best' : ''}">${fmt(x)}</td>`)), same: nums.length === n && new Set(nums.map(x => fmt(x))).size === 1, any: nums.length > 0 };
+  };
+  const rows = [
+    ['Map score', val(x => x.clue?.score, v => `${v}/100`, 'hi', 2)],
+    ['Crack line', val(x => (x.clue?.crack && x.clue.crack.d < 1000 ? x.clue.crack.d : null), v => `${Math.round(v / 10) * 10} m`, 'lo', 40)],
+    ['Your crack', val(x => x.s.crack?.d, ftm)],
+    ['Water 1', val(x => x.r?.sources[0]?.d, ftm)],
+    ['Water 2', val(x => x.r?.sources[1]?.d, ftm)],
+    ['Water 3', val(x => x.r?.sources[2]?.d, ftm)],
+    ['Drill to', val(x => x.r?.drill, ftm, 'lo', 10)],
+    ['Water', val(x => x.r?.lph?.mid, v => `${lphTxt(v)} L/h`, 'hi', 500)],
+    ['Dry bores', val(x => (x.r?.dry ? x.r.dry.k / x.r.dry.n : null), v => `${Math.round(v * 100)}%`, 'lo', 0.1)],
+    ['Salt (EC)', val(x => x.r?.ec, v => `${Math.round(v)}`, 'lo', 150)],
+    ['Summer level', val(x => x.r?.summer, ftm, 'lo', 3)],
+    ['Nearest bore', val(x => x.near?.dist, v => `${Math.round(v)} m`)],
+  ].filter(([, v]) => v.any);
+  const govt = rows.filter(([k]) => ['Water 1', 'Drill to', 'Water', 'Salt (EC)'].includes(k));
+  const allSame = govt.length && govt.every(([, v]) => v.same);
+  const ranked = rs.map((x, i) => ({ i, sc: x.clue?.score ?? null })).filter(x => x.sc != null).sort((a, b) => b.sc - a.sc);
+  const top = ranked.length >= 2 && ranked[0].sc > ranked[1].sc ? rs[ranked[0].i].s.label : null;
+  pn.body.innerHTML = `<div class="cmp-wrap"><table class="gw-table cmp-rep"><thead><tr><th></th>${rs.map((x, i) => `<th><button class="linkish" data-open="${i}">${esc(x.s.label)}</button></th>`).join('')}</tr></thead>
+    <tbody>${rows.map(([k, v]) => `<tr><th>${k}</th>${v.cells.join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="gw-profile">${compareSvg(rs)}</div>
+    ${top ? `<p class="pc-line"><b>${esc(top)}</b> has the best map score.</p>` : ''}
+    ${allSame ? '<p class="small muted">Govt test bores are kilometres away, so their rows are the same for sites this close. Map score, crack lines and your own bores tell them apart.</p>' : ''}
+    <p class="small muted">Green = better. Tap a site's name for its full report.</p>`;
+  $$('[data-open]', pn.body).forEach(b => { b.onclick = () => onOpen?.(rs[+b.dataset.open].s, pn); });
+}
+
+/** One column per site: water depths 1–3 as bands, drill depth, and your crack. */
+function compareSvg(rs) {
+  const W = 360, top = 30, H = 330, ph = H - top - 22;
+  const dmax = Math.max(60, ...rs.map(x => (x.r?.drill || 0) * 1.05), ...rs.map(x => (x.s.crack?.d || 0) * 1.1));
+  const Y = d => top + (d / dmax) * ph, f1 = v => v.toFixed(1), cx = 36, cw = (W - cx - 6) / rs.length;
+  const step = [50, 100, 200].find(s => dmax / FT / s <= 8) || 200, ticks = [];
+  for (let v = 0; v * FT <= dmax; v += step) ticks.push(`<line x1="${cx}" x2="${W - 4}" y1="${f1(Y(v * FT))}" y2="${f1(Y(v * FT))}" stroke="#0f172a" stroke-opacity=".08"/><text x="${cx - 5}" y="${f1(Y(v * FT) + 3.5)}" font-size="9.5" text-anchor="end" fill="#64748b">${v}</text>`);
+  const cols = rs.map((x, i) => {
+    const m = cx + i * cw + cw / 2, wd = Math.min(46, cw * 0.6), r = x.r;
+    const bands = (r?.sources || []).map((s, j) => `<rect x="${f1(m - wd / 2)}" y="${f1(Y(s.lo))}" width="${f1(wd)}" height="${f1(Math.max(4, Y(s.hi) - Y(s.lo)))}" rx="2" fill="#0284c7" fill-opacity=".75"/>
+      <text x="${f1(m)}" y="${f1((Y(s.lo) + Y(s.hi)) / 2 + 3.5)}" font-size="9.5" font-weight="700" fill="#fff" text-anchor="middle">${j + 1}</text>`).join('');
+    const drill = r?.drill ? `<line x1="${f1(m - wd / 2 - 4)}" x2="${f1(m + wd / 2 + 4)}" y1="${f1(Y(r.drill))}" y2="${f1(Y(r.drill))}" stroke="#b91c1c" stroke-width="2"/>` : '';
+    const crack = x.s.crack ? `<path d="M${f1(m - wd / 2 - 6)},${f1(Y(x.s.crack.d))} l6,-3 l6,6 l6,-6 l6,6 l6,-6 l6,6 l6,-3" stroke="#15803d" stroke-width="2" fill="none"/>` : '';
+    return `<rect x="${f1(m - wd / 2)}" y="${top}" width="${f1(wd)}" height="${f1(Y(r?.drill || dmax) - top)}" fill="#f1f5f9" stroke="#cbd5e1"/>${bands}${drill}${crack}
+      <text x="${f1(m)}" y="${top - 8}" font-size="10" font-weight="700" text-anchor="middle" fill="#0f172a">${esc(x.s.label).slice(0, 10)}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" role="img" aria-label="Water depths at each site">
+    <rect width="${W}" height="${H}" fill="#fff"/><text x="${cx - 5}" y="${top - 8}" font-size="9.5" text-anchor="end" fill="#64748b">ft</text>
+    ${ticks.join('')}${cols}
+    <text x="${cx}" y="${H - 6}" font-size="9" fill="#64748b">Blue = water 1–3 · red = drill to · green = your crack</text>
+  </svg>`;
 }
