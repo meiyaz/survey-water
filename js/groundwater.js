@@ -3,10 +3,9 @@
 // with a chart, and a layered depth profile for any point, estimated from the nearest stations.
 // Data: data/gw/, one file per 1-degree square, built by tools/build_groundwater.py.
 import { map, isMeasuring, enableOverlay } from './map.js';
-import { panel, esc, icon, $, toast, shareOrDownload } from './ui.js';
+import { panel, esc, icon, $, toast } from './ui.js';
 import { haversine, fmtDist } from './geo.js';
 import { getSettings, saveSettings } from './db.js';
-import { svgToPng } from './sketch.js';
 
 const GW_DIR = 'data/gw/';
 const FT = 0.3048;
@@ -199,11 +198,11 @@ export async function showStation(s) {
         <dt>Readings</dt><dd>${s.src === 't' ? 'Automatic sensor, monthly' : s.src === 'q' ? 'Manual, 4 times a year (CGWB)' : 'Manual, monthly'}</dd>
         <dt>Lat, Lon</dt><dd class="mono">${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</dd>
       </dl>
-      <p class="note">Depth to water = how far below ground the water stood in this government well. “After rains” and “summer” are the typical shallowest and deepest levels of the last 3 years. Source: Central Ground Water Board or the state ground water department, via the National Water Data Portal.</p>`,
-    foot: `<button class="btn" data-a="maps">${icon('pin')} Google Maps</button><button class="btn water" data-a="profile">${icon('drop')} Depth profile here</button>`,
+      <p class="note">Depth to water in this government well. After rains and summer: its usual levels in the last 3 years. Source: CGWB or the state, via NWDP.</p>`,
+    foot: `<button class="btn" data-a="maps">${icon('pin')} Google Maps</button><button class="btn water" data-a="profile">${icon('doc')} Water report here</button>`,
   });
   $('[data-a="maps"]', pn.el).onclick = () => window.open(`https://www.google.com/maps?q=${s.lat},${s.lon}`, '_blank');
-  $('[data-a="profile"]', pn.el).onclick = () => openProfile(s.lat, s.lon, { title: `Water depth at ${s.name || s.code}` });
+  $('[data-a="profile"]', pn.el).onclick = () => import('./bore.js').then(b => b.reportAt(s.lat, s.lon, `Water report · ${s.name || s.code}`));
 }
 
 function chartSvg(s) {
@@ -543,7 +542,7 @@ function profileLegend(e, recs) {
       ${row('background:#c3c8cf', `<b>Deep rock</b> – fewer cracks${cz.deepest > cz.bot ? `; water struck to ${fmtDepth(cz.deepest)} nearby` : ''}.`)}`
       : row('background:#c3c8cf', `<b>No readings</b> below the government wells.`)}
     ${dp ? row('background:linear-gradient(#f1f5f9 0 34%,#93c5ea 34% 67%,#2f7fc1 67%);border:1.5px solid #1f2937', `<b>Bore pipe</b> – water level in govt bores nearby (to ${fmtDepth(dp.reach)}).`) : ''}
-    ${recs.some(r => r.strikes?.length) ? row('background:#fff;border-bottom:4px solid #0369a1;border-radius:0', `<b>Blue zigzags</b> – water struck in recorded bores within 5 km, with the bore's code. Thicker = more water.`) : ''}
+    ${recs.some(r => r.strikes?.length) ? row('background:#fff;border-bottom:4px solid #0369a1;border-radius:0', `<b>Blue zigzags</b> – water struck in your bores within 5 km. Thicker = more water.`) : ''}
     ${e.latest != null ? row('background:#0f766e;clip-path:polygon(0 0,100% 0,50% 90%)', `<b>Now</b> – latest reading.`) : ''}
     ${recs.length ? row('background:#e5e7eb;border:1px solid #475569', `<b>Your bores</b> – <span style="color:#0ea5e9">●</span> water struck, <span style="color:#1d4ed8">▼</span> level, <span style="color:#ea580c">┄</span> level while pumping; red = dry.`) : ''}
   </div>`;
@@ -558,7 +557,7 @@ function describeDepth(e, recs, d) {
       : d < e.deep5 ? 'Drought band – dries out only in the worst years'
         : d < wb ? `Wet all year in nearby ${wells} wells`
           : !isHardRock(e.rock) ? 'Below the government wells – no readings'
-            : d < (cz?.bot ?? 0) ? 'Cracked rock – cracks are common at this depth, and most borewell water here comes from this zone. Whether a crack crosses your bore at exactly this depth changes from spot to spot'
+            : d < (cz?.bot ?? 0) ? 'Cracked rock – most bore water here comes from this zone'
               : `Deep rock – cracks are fewer; bores find water this deep only at some spots${cz?.deepest >= d ? ` (records nearby struck water as deep as ${fmtDepth(cz.deepest)})` : ''}`;
   const out = [`<div class="gw-ro-d">${fmtDepth(d)} <span>below ground</span></div>`, `<div>${zone}.</div>`];
   if (dp) {
@@ -600,7 +599,7 @@ function depthTable(e, recs) {
     ${layer(e.layered ? `Open wells (${e.picks.length}, nearest ${fmtDist(e.nearest)})` : `Government wells (${e.picks.length}, nearest ${fmtDist(e.nearest)})`, e)}
     ${e.deep ? layer(`Govt borewells (${e.deep.picks.length}, nearest ${fmtDist(e.deep.nearest)})`, e.deep) : ''}
     ${own}</tbody></table>
-    <p class="small muted">“Typical” blends the nearby wells by distance, so the nearest counts most. “Each nearby well” shows how much they differ from each other: in hard rock, a few hundred metres can change the level by that much. Readings you take in your own bore are the most accurate for it.</p>`;
+    <p class="small muted">Typical: nearby wells blended by distance. Your own readings are the most accurate.</p>`;
 }
 
 /** Typical level in each calendar month over the last 3 years, blended like the estimate. */
@@ -669,34 +668,25 @@ const wellsList = (head, picks) => `<div class="section-title">${head}</div>
       <div class="s">Water ${bare(s.high)}–${fmtDepth(s.low)} through the year</div></div>
     <div class="r">${fmtDist(d)}</div></li>`).join('')}</ul>`;
 
+const wellsOnMap = (lat, lon) => { enableOverlay('gwlevels'); map.setView([lat, lon], Math.min(Math.max(map.getZoom(), 12), 13)); };
+
 /**
- * Full-screen depth profile for a point. `bores` = your borewell records nearby (see profileSvg);
- * `onRecord(id)` opens one, `onAdd()` starts adding a new one.
+ * The layered depth profile written into `box`: where water stands in wells nearby, tap to read a depth, and the
+ * details below it (folded away when `fold`). Returns {e, svg()} or null when there is no well near.
  */
-export async function openProfile(lat, lon, { title = 'Water depth here', bores: recs = [], onRecord, onAdd, onFlow } = {}) {
+export async function profileInto(box, lat, lon, { bores: recs = [], onRecord, onAdd, onFlow, close = () => {}, fold = false } = {}) {
   await refreshUnit();
-  const pn = panel({
-    title,
-    body: `<div class="loading"><span class="spinner"></span> Reading nearby government wells…</div>`,
-    foot: `<button class="btn" data-a="map">${icon('layers')} Govt wells on map</button><button class="btn water" data-a="share" disabled>${icon('share')} Share image</button>`,
-  });
-  $('[data-a="map"]', pn.el).onclick = () => { pn.close(); enableOverlay('gwlevels'); map.setView([lat, lon], Math.min(Math.max(map.getZoom(), 12), 13)); };
+  box.innerHTML = `<div class="loading"><span class="spinner"></span> Reading nearby government wells…</div>`;
   let e;
   try { e = await estimateAt(lat, lon); }
-  catch (err) { pn.body.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return; }
+  catch (err) { box.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return null; }
   if (!e) {
-    pn.body.innerHTML = `<p class="note">No government observation well with recent readings within ${SEARCH_M / 1000} km of this point. Tap <b>Govt wells on map</b> to see the nearest ones.</p>`;
-    return;
+    box.innerHTML = `<p class="note">No government observation well with recent readings within ${SEARCH_M / 1000} km of this point.</p>`;
+    return null;
   }
   let svg = profileSvg(e, recs);
   const isOn = v => (v ? Math.abs(fromUnit(v) - drillPref) < 0.5 : !drillPref);
-  pn.body.innerHTML = `${summaryHtml(e)}
-    <div class="gw-depthsel"><span>Show to</span><div class="seg" data-g="depth">${DEPTH_CHOICES[unit].map(v => `<button data-v="${v}" class="${isOn(v) ? 'on' : ''}">${v || 'Auto'}</button>`).join('')}</div><span>${unit}</span></div>
-    <div class="gw-depthsel"><span>Scale</span><div class="seg" data-g="scale">${[['true', 'True depth'], ['stretch', 'Stretch top']].map(([v, l]) => `<button data-v="${v}" class="${scaleMode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="gw-profile tappable">${svg}</div>
-    <div class="gw-readout"><div class="gw-ro-text"><span class="muted">Tap the drawing to read the exact depth at any point.</span></div>
-      <div class="gw-ro-btns" hidden><button class="btn small" data-a="up" aria-label="Shallower">▲</button><button class="btn small" data-a="down" aria-label="Deeper">▼</button></div></div>
-    ${profileLegend(e, recs)}
+  const details = `${profileLegend(e, recs)}
     ${onFlow ? `<button class="btn" style="width:100%;margin-bottom:6px" data-a="flow">${icon('nav')} Which way underground water flows here</button>` : ''}
     <div class="section-title">Depth details</div>
     ${depthTable(e, recs)}
@@ -707,10 +697,18 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
     ${wellsList(e.layered ? 'Open (dug) wells used' : 'Government wells used', e.picks)}
     ${e.deep ? wellsList('Government borewells used', e.deep.picks) : ''}
     ${e.dryDug ? `<p class="note">${e.dryDug} nearby dug well${e.dryDug > 1 ? 's' : ''} went dry in the last 3 years, so the summer level was at least that deep there.</p>` : ''}
-    <p class="note warn">This shows where water <b>stands</b> in wells nearby, not where a new borewell will strike water. In hard rock, water-bearing cracks can be at very different depths a few hundred metres apart. Use it with your own and your neighbours' records, and get a resistivity survey before drilling.</p>`;
+    ${fold ? `<button class="btn" style="width:100%" data-a="map">${icon('layers')} Govt wells on map</button>` : ''}`;
+  box.innerHTML = `${summaryHtml(e)}
+    <div class="gw-depthsel"><span>Show to</span><div class="seg" data-g="depth">${DEPTH_CHOICES[unit].map(v => `<button data-v="${v}" class="${isOn(v) ? 'on' : ''}">${v || 'Auto'}</button>`).join('')}</div><span>${unit}</span></div>
+    <div class="gw-depthsel"><span>Scale</span><div class="seg" data-g="scale">${[['true', 'True depth'], ['stretch', 'Stretch top']].map(([v, l]) => `<button data-v="${v}" class="${scaleMode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="gw-profile tappable">${svg}</div>
+    <div class="gw-readout"><div class="gw-ro-text"><span class="muted">Tap the drawing to read the exact depth at any point.</span></div>
+      <div class="gw-ro-btns" hidden><button class="btn small" data-a="up" aria-label="Shallower">▲</button><button class="btn small" data-a="down" aria-label="Deeper">▼</button></div></div>
+    ${fold ? `<details class="more"><summary>Levels by month, wells used</summary>${details}</details>` : `${details}
+    <p class="note warn">This shows where water <b>stands</b>, not where a bore strikes it. For that, open the <b>Water report</b>.</p>`}`;
 
   // Tap-to-read: a cursor line on the drawing and what that depth means
-  const gp = $('.gw-profile', pn.body), ro = $('.gw-ro-text', pn.body), roBtns = $('.gw-ro-btns', pn.body);
+  const gp = $('.gw-profile', box), ro = $('.gw-ro-text', box), roBtns = $('.gw-ro-btns', box);
   let cur = null;
   const scaleOf = el => depthScale(+el.dataset.top, +el.dataset.ph, +el.dataset.dmax, el.dataset.mode);
   const setCursor = d => {
@@ -731,10 +729,10 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
     setCursor(scaleOf(el).D(pt.matrixTransform(el.getScreenCTM().inverse()).y));
   };
   const nudge = sgn => cur != null && setCursor(cur + sgn * fromUnit(unit === 'm' ? 1 : 5));
-  $('[data-a="up"]', pn.body).onclick = () => nudge(-1);
-  $('[data-a="down"]', pn.body).onclick = () => nudge(1);
+  $('[data-a="up"]', box).onclick = () => nudge(-1);
+  $('[data-a="down"]', box).onclick = () => nudge(1);
   const redraw = () => { svg = profileSvg(e, recs); gp.innerHTML = svg; if (cur != null) setCursor(cur); };
-  pn.body.querySelectorAll('.gw-depthsel button').forEach(b => b.onclick = async () => {
+  box.querySelectorAll('.gw-depthsel button').forEach(b => b.onclick = async () => {
     const g = b.parentElement.dataset.g;
     b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
     if (g === 'depth') { drillPref = +b.dataset.v ? fromUnit(+b.dataset.v) : 0; redraw(); await saveSettings({ profileM: drillPref }); }
@@ -742,17 +740,10 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
   });
 
   const stations = [...e.picks, ...(e.deep?.picks || [])];
-  pn.body.querySelectorAll('li[data-code]').forEach(li => li.onclick = () => showStation(stations.find(p => p.s.code === li.dataset.code).s));
-  if (onRecord) pn.body.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => { pn.close(); onRecord(li.dataset.id); });
-  $('[data-a="addrec"]', pn.body)?.addEventListener('click', () => { pn.close(); onAdd(); });
-  $('[data-a="flow"]', pn.body)?.addEventListener('click', () => { pn.close(); onFlow(); });
-  const sh = $('[data-a="share"]', pn.el);
-  sh.disabled = false;
-  sh.onclick = async () => {
-    try {
-      const file = await svgToPng(svg, 'water-depth-profile.png', 1080, 1572);
-      const deepTxt = e.deep ? `; in govt borewells ${fmtDepth(e.deep.high)}–${fmtDepth(e.deep.low)}` : '';
-      shareOrDownload({ title, text: `${title}: after rains ${fmtDepth(e.high)}, summer ${fmtDepth(e.low)}${deepTxt} (govt wells within ${fmtDist(Math.max(e.far, e.deep?.far || 0))}, ${monthName(e.lastM)})`, file });
-    } catch { toast('Could not make the image'); }
-  };
+  box.querySelectorAll('li[data-code]').forEach(li => li.onclick = () => showStation(stations.find(p => p.s.code === li.dataset.code).s));
+  if (onRecord) box.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => { close(); onRecord(li.dataset.id); });
+  $('[data-a="addrec"]', box)?.addEventListener('click', () => { close(); onAdd(); });
+  $('[data-a="flow"]', box)?.addEventListener('click', () => { close(); onFlow(); });
+  $('[data-a="map"]', box)?.addEventListener('click', () => { close(); wellsOnMap(lat, lon); });
+  return { e, svg: () => svg };
 }

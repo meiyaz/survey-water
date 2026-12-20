@@ -46,6 +46,26 @@ function plane(pts) {
   return { a, b, c: mz - a * mx - b * my, mx, my, mz };
 }
 
+/**
+ * Where the crack shared by your bores near a point would be met under it: {d (m below ground), codes, dip} or null.
+ * Needs 3+ drilled bores within 300 m that recorded where water came in, lying on one plane (within 6 m).
+ */
+export async function crackAt(lat, lon) {
+  const g = getWells().filter(w => drilled(w) && mainStrike(w) && haversine([lat, lon], [w.lat, w.lon]) <= NEAR);
+  if (g.length < 3) return null;
+  const loc = makeLocal(lat, lon);
+  let el = null;
+  try { const d = 0.004; el = await demSampler(lat - d, lon - d, lat + d, lon + d, 14); } catch { /* level ground */ }
+  const h = (la, lo) => (el ? el(la, lo) : 0);
+  const pts = g.map(w => { const [x, y] = loc.fwd(w.lon, w.lat); return { x, y, z: h(w.lat, w.lon) - mainStrike(w).ft * FT }; });
+  const P = plane(pts);
+  if (!P) return null;
+  const dip = (Math.atan(Math.hypot(P.a, P.b)) * 180) / Math.PI;
+  if (dip > 70 || Math.max(...pts.map(p => Math.abs(p.z - (P.a * p.x + P.b * p.y + P.c)))) > 6) return null;
+  const d = h(lat, lon) - P.c; // the point is the origin of the local frame
+  return d > 0 ? { d, codes: g.map(w => w.code), dip } : null;
+}
+
 let layer = null;
 export function clearCompare() { layer?.remove(); layer = null; }
 
