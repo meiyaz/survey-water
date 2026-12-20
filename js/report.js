@@ -1,0 +1,219 @@
+// Water report for one point: the depths where water is likely to come in (Water 1, 2, 3), how deep to drill,
+// casing, yield, salt and rock. Built from what was actually drilled: CGWB test borewells across India (where each
+// struck water, its yield and salt; India-WRIS), groundwater quality stations (NWDP), and your own bores nearby,
+// with the crack your bores share (compare.js) counted most.
+// Data: data/bh/, one file per 1-degree square, built by tools/build_logs.py.
+import { panel, esc, icon, $, toast, shareOrDownload } from './ui.js';
+import { haversine, fmtDist } from './geo.js';
+import { estimateAt } from './groundwater.js';
+import { svgToPng } from './sketch.js';
+
+const DIR = 'data/bh/', FT = 0.3048;
+const R_KM = 40, MAX_B = 14;       // test bores used: the nearest 14 within 40 km
+const STRIKE_KM = 15;              // their water depths only from within 15 km: farther off they say little
+const OWN_M = 1000;                // your bores within 1 km
+const TOL = 10;                    // a strike within ±10 m counts as "struck here too"
+let indexP = null;
+const cells = new Map();
+
+function bhIndex() {
+  indexP ||= fetch(`${DIR}index.json`).then(r => { if (!r.ok) throw new Error('Could not load test-bore data'); return r.json(); })
+    .catch(e => { indexP = null; throw new Error(navigator.onLine ? e.message : 'Test-bore data needs internet the first time'); });
+  return indexP;
+}
+function cell(k) {
+  if (!cells.has(k)) {
+    const p = bhIndex().then(ix => fetch(`${DIR}${k}.json?b=${ix.built}`)).then(r => { if (!r.ok) throw new Error('Could not load test-bore data'); return r.json(); });
+    cells.set(k, p); p.catch(() => cells.delete(k));
+  }
+  return cells.get(k);
+}
+/** Test bores and quality stations within r km of a point, nearest first, each with .km. */
+export async function logsNear(lat, lon, r = R_KM) {
+  const ix = await bhIndex(), dy = r / 110.6, dx = r / (111.32 * Math.cos((lat * Math.PI) / 180)), keys = [];
+  for (let y = Math.floor(lat - dy); y <= Math.floor(lat + dy); y++) for (let x = Math.floor(lon - dx); x <= Math.floor(lon + dx); x++) if (ix.cells[`${y}_${x}`]) keys.push(`${y}_${x}`);
+  const parts = await Promise.all(keys.map(cell));
+  const km = (a, b) => haversine([lat, lon], [a, b]) / 1000;
+  const b = parts.flatMap(p => p.b).map(([la, lo, place, year, drill, hard, rock, lps, ec, cl, f, z, kind]) => ({ lat: la, lon: lo, place, year, drill, hard, rock, lps, ec, cl, f, z, kind, km: km(la, lo) }))
+    .filter(x => x.km <= r).sort((a, c) => a.km - c.km);
+  const q = parts.flatMap(p => p.q).map(([la, lo, ec, cl, f, no3, year, n]) => ({ lat: la, lon: lo, ec, cl, f, no3, year, n, km: km(la, lo) }))
+    .filter(x => x.km <= r).sort((a, c) => a.km - c.km);
+  return { b, q };
+}
+
+const wMed = (v, p = 0.5) => { // weighted quantile of [[value, weight]]
+  const a = v.filter(([x, w]) => x != null && Number.isFinite(x) && w > 0).sort((x, y) => x[0] - y[0]);
+  if (!a.length) return null;
+  const tot = a.reduce((s, [, w]) => s + w, 0);
+  let acc = 0;
+  for (const [x, w] of a) { acc += w; if (acc >= p * tot) return x; }
+  return a[a.length - 1][0];
+};
+const nearW = km => 1 / (1 + (km / 2) ** 2);   // a test bore 2 km away counts half as much as one here
+const ownW = m => 6 / (1 + (m / 150) ** 2);     // your bore 150 m away counts 3 test bores next to the point
+
+/**
+ * The report: {sources:[{d, lo, hi, seen, of, own}], drill, casing, lph:{lo, mid, hi, n}, dry:{k, n}, ec, salt, drink,
+ * rock, hard, summer, bores (for the drawing), used:{n, nearest, own, crack}} or null when nothing was drilled near.
+ * `own`: your bore records near the point (bore.js nearbyRecords, metres); `crack`: compare.js crackAt.
+ */
+export async function reportAt(lat, lon, { own = [], crack = null } = {}) {
+  const { b: all, q } = await logsNear(lat, lon);
+  const tb = all.filter(x => x.drill || x.z.length || x.lps != null).slice(0, MAX_B).map(x => ({ ...x, w: nearW(x.km) }));
+  const mine = own.filter(r => r.dist <= OWN_M && r.depth).map(r => ({ code: r.code, m: r.dist, w: ownW(r.dist), depth: r.depth, z: (r.strikes || []).map(s => s.d), lph: r.lph, dry: r.dry }));
+
+  // Where water comes in: a smooth count of the strikes of every bore, by depth, each bore weighted by distance
+  const maxD = Math.min(450, Math.max(180, ...tb.map(x => x.drill || 0), ...mine.map(x => x.depth)));
+  const N = Math.ceil(maxD), dens = new Float64Array(N + 1);
+  const add = (d, w, bw) => { for (let i = Math.max(0, Math.floor(d - 3 * bw)); i <= Math.min(N, Math.ceil(d + 3 * bw)); i++) dens[i] += w * Math.exp(-0.5 * ((i - d) / bw) ** 2); };
+  const tz = tb.filter(x => x.km <= STRIKE_KM);
+  for (const x of tz) for (const d of x.z) add(d, x.w / Math.sqrt(x.z.length), 6);
+  for (const x of mine) for (const d of x.z) add(d, x.w / Math.sqrt(x.z.length), 4);
+  if (crack) add(crack.d, 8, 4);
+  const struckNear = (x, d) => x.z.some(s => Math.abs(s - d) <= TOL);
+  const peaks = [];
+  for (let i = 3; i < N; i++) if (dens[i] > 0 && dens[i] >= dens[i - 1] && dens[i] > dens[i + 1]) peaks.push(i);
+  peaks.sort((a, c) => dens[c] - dens[a]);
+  const picked = [];
+  for (const p of peaks) {
+    if (picked.length === 3) break;
+    if (picked.some(x => Math.abs(x - p) < 15)) continue;
+    const reach = tz.filter(x => (x.drill || 0) >= p - TOL), seen = reach.filter(x => struckNear(x, p));
+    const ownSeen = mine.filter(x => struckNear(x, p)), byCrack = crack && Math.abs(crack.d - p) <= TOL;
+    if (seen.length + ownSeen.length + (byCrack ? 1 : 0) < (mine.length || crack ? 1 : 2)) continue; // one far-off bore is not enough
+    picked.push(p);
+  }
+  const sources = picked.sort((a, c) => a - c).map(p => {
+    let lo = p, hi = p;
+    while (lo > 0 && dens[lo - 1] >= dens[p] * 0.6) lo--;
+    while (hi < N && dens[hi + 1] >= dens[p] * 0.6) hi++;
+    const reach = tz.filter(x => (x.drill || 0) >= p - TOL);
+    return { d: p, lo, hi, seen: reach.filter(x => struckNear(x, p)).length, of: reach.length,
+      own: mine.filter(x => struckNear(x, p)).map(x => x.code).concat(crack && Math.abs(crack.d - p) <= TOL ? ['crack'] : []) };
+  });
+
+  // How deep to drill: past the deepest water, but not far past where bores here were drilled
+  const deepest = sources.length ? sources[sources.length - 1].d : null;
+  const usual = wMed([...tb.map(x => [x.drill, x.w]), ...mine.map(x => [x.depth, x.w])]);
+  const drill = deepest ? Math.max(deepest + Math.max(10, deepest * 0.08), Math.min(usual || 0, deepest + 30)) : usual;
+
+  // Hard rock from (casing goes a little into it)
+  const hard = wMed(tb.map(x => [x.hard, x.w]));
+  const casing = hard != null ? Math.ceil((hard + 3) / FT / 10) * 10 * FT : null;
+
+  // Yield: test bores (litres a second) and your bores (litres an hour)
+  const ys = [...tb.filter(x => x.lps != null).map(x => [x.lps * 3600, x.w]), ...mine.filter(x => x.lph != null).map(x => [x.lph, x.w])];
+  const lph = ys.length ? { lo: wMed(ys, 0.25), mid: wMed(ys), hi: wMed(ys, 0.75), n: ys.length } : null;
+  const dryList = [...tb.filter(x => x.lps != null).map(x => x.lps < 0.15), ...mine.filter(x => x.lph != null).map(x => x.dry || x.lph < 500)];
+  const dry = dryList.length ? { k: dryList.filter(Boolean).length, n: dryList.length } : null;
+
+  // Salt: the nearest quality stations within 25 km and the test bores' own samples
+  const qs = [...q.filter(x => x.km <= 25).slice(0, 8).map(x => ({ ...x, w: nearW(x.km) })), ...tb.filter(x => x.ec).map(x => ({ ec: x.ec, f: x.f, cl: x.cl, w: x.w * 0.7 }))];
+  const ec = wMed(qs.map(x => [x.ec, x.w]));
+  const fl = wMed(qs.filter(x => x.f != null).map(x => [x.f, x.w])), no3 = wMed(qs.filter(x => x.no3 != null).map(x => [x.no3, x.w]));
+  const salt = ec == null ? null : ec < 750 ? ['good', 'Sweet'] : ec < 1500 ? ['ok', 'Fair'] : ec < 3000 ? ['warn', 'Salty'] : ['bad', 'Very salty'];
+  const drink = ec == null ? null : fl > 1.5 ? 'No – fluoride high' : no3 > 45 ? 'No – nitrate high' : ec > 3000 ? 'No – too salty' : ec > 780 ? 'Only if no better water' : 'Yes';
+
+  // Rock: the commonest among the nearest five that name one
+  const rocks = {};
+  tb.filter(x => x.rock).slice(0, 5).forEach(x => { const k = x.rock.replace(/\s+/g, ' '); rocks[k] = (rocks[k] || 0) + x.w; });
+  const rock = Object.entries(rocks).sort((a, c) => c[1] - a[1])[0]?.[0] || null;
+  if (!tb.length && !mine.length && ec == null) return null;
+
+  let summer = null;
+  try { const e = await estimateAt(lat, lon); summer = e ? (e.deep?.low ?? e.low) : null; } catch { /* offline */ }
+
+  return {
+    sources, drill, casing, hard, lph, dry, ec, salt, drink, fl, no3, rock, summer, dens: Array.from(dens), maxD: N,
+    bores: [...mine.map(x => ({ own: true, code: x.code, dist: x.m, depth: x.depth, z: x.z, lph: x.lph })),
+      ...tb.slice(0, 8).map(x => ({ code: x.place, dist: x.km * 1000, depth: x.drill, hard: x.hard, z: x.z, lph: x.lps != null ? x.lps * 3600 : null }))],
+    used: { n: tb.length, nearest: tb[0]?.km ?? null, own: mine.length, crack, strikes: tz.length },
+  };
+}
+
+/* ---------- Showing it ---------- */
+const ftm = m => `${Math.round(m / FT)} ft`;
+const both = m => `${Math.round(m / FT)} ft <span class="muted">(${Math.round(m)} m)</span>`;
+const lphTxt = v => (v >= 10000 ? `${Math.round(v / 1000)}k` : v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k` : `${Math.round(v / 50) * 50}`);
+
+/** Depth drawing: water chance down the left, the bores used side by side on the right, deepest first rows match. */
+export function reportSvg(r, { title = '' } = {}) {
+  const W = 360, top = title ? 74 : 30, H = top + 430, bot = 26, ph = H - top - bot;
+  const dmax = Math.max(r.maxD, ...(r.bores.map(b => b.depth || 0))) * 1.02;
+  const Y = d => top + (Math.min(d, dmax) / dmax) * ph, f1 = v => v.toFixed(1);
+  const cw = 88, cx = 40, peak = Math.max(1e-9, ...r.dens);
+  // Chance curve
+  let path = `M${cx},${top}`;
+  r.dens.forEach((v, i) => { if (i % 2 === 0) path += ` L${f1(cx + (v / peak) * cw)},${f1(Y(i))}`; });
+  path += ` L${cx},${f1(Y(r.maxD))} Z`;
+  const bands = r.sources.map((s, i) => `<rect x="${cx}" y="${f1(Y(s.lo))}" width="${cw}" height="${f1(Math.max(3, Y(s.hi) - Y(s.lo)))}" fill="#0369a1" fill-opacity=".18"/>
+    <line x1="${cx}" x2="${cx + cw}" y1="${f1(Y(s.d))}" y2="${f1(Y(s.d))}" stroke="#0369a1" stroke-width="1.6"/>
+    <circle cx="${cx + cw - 9}" cy="${f1(Y(s.d))}" r="8" fill="#0369a1"/><text x="${cx + cw - 9}" y="${f1(Y(s.d) + 4)}" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">${i + 1}</text>
+    <text x="${cx + 4}" y="${f1(Y(s.d) - 4)}" font-size="10" font-weight="700" fill="#0c4a6e">${ftm(s.d)}</text>`).join('');
+  // Depth axis
+  const step = [50, 100, 200].find(s => dmax / FT / s <= 9) || 200, ticks = [];
+  for (let v = 0; v * FT <= dmax; v += step) ticks.push(`<line x1="${cx - 4}" x2="${W - 4}" y1="${f1(Y(v * FT))}" y2="${f1(Y(v * FT))}" stroke="#0f172a" stroke-opacity=".08"/><text x="${cx - 6}" y="${f1(Y(v * FT) + 3.5)}" font-size="9.5" text-anchor="end" fill="#64748b">${v}</text>`);
+  const drill = r.drill ? `<line x1="${cx}" x2="${W - 4}" y1="${f1(Y(r.drill))}" y2="${f1(Y(r.drill))}" stroke="#b91c1c" stroke-width="1.4" stroke-dasharray="5 3"/><text x="${cx + 4}" y="${f1(Y(r.drill) + 12)}" font-size="9.5" font-weight="700" fill="#b91c1c">Drill to ${ftm(r.drill)}</text>` : '';
+  const summer = r.summer ? `<line x1="${cx}" x2="${cx + cw}" y1="${f1(Y(r.summer))}" y2="${f1(Y(r.summer))}" stroke="#c2410c" stroke-width="1.2"/><text x="${cx + 4}" y="${f1(Y(r.summer) - 3)}" font-size="9" fill="#c2410c">summer level</text>` : '';
+  // Bores side by side
+  const bs = r.bores.slice(0, 8), x0 = cx + cw + 22, gap = Math.min(28, (W - 8 - x0) / Math.max(1, bs.length));
+  const cols = bs.map((b, i) => {
+    const x = x0 + i * gap + gap / 2, yb = Y(b.depth || 0), c = b.own ? '#15803d' : '#475569';
+    const hard = b.hard ? `<rect x="${f1(x - 4)}" y="${top}" width="8" height="${f1(Y(b.hard) - top)}" fill="#d6b98a"/>` : '';
+    const strikes = b.z.filter(d => d <= dmax).map(d => `<rect x="${f1(x - 7)}" y="${f1(Y(d) - 2)}" width="14" height="4" rx="1.5" fill="#0284c7"/>`).join('');
+    const dist = b.dist >= 1000 ? `${(b.dist / 1000).toFixed(b.dist < 9500 ? 1 : 0)}k` : `${Math.round(b.dist)}m`;
+    return `${b.depth ? `<rect x="${f1(x - 4)}" y="${top}" width="8" height="${f1(yb - top)}" fill="#e5e7eb" stroke="${c}" stroke-width="1"/>` : ''}${hard}${strikes}
+      <text x="${f1(x)}" y="${top - 6}" font-size="8.5" text-anchor="middle" fill="${c}" font-weight="600">${b.own ? esc(b.code).slice(0, 5) : dist}</text>
+      ${b.lph != null ? `<text x="${f1(x)}" y="${H - bot + 12}" font-size="8.5" text-anchor="middle" fill="${b.lph < 500 ? '#b91c1c' : '#0c4a6e'}">${b.lph < 500 ? 'dry' : lphTxt(b.lph)}</text>` : ''}`;
+  }).join('');
+  const head = title ? `<text x="8" y="20" font-size="14" font-weight="700" fill="#0f172a">${esc(title)}</text>
+    <text x="8" y="38" font-size="11" fill="#0f172a">${r.sources.map((s, i) => `Water ${i + 1}: ${ftm(s.d)}`).join(' · ') || 'No clear water depth'}</text>
+    <text x="8" y="54" font-size="11" fill="#0f172a">${[r.drill && `Drill ${ftm(r.drill)}`, r.lph && `${lphTxt(r.lph.mid)} L/h`, r.salt && `${r.salt[1]} (EC ${Math.round(r.ec)})`, r.casing && `Casing ${ftm(r.casing)}`].filter(Boolean).join(' · ')}</text>` : '';
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" role="img" aria-label="Water depths: ${esc(r.sources.map(s => ftm(s.d)).join(', '))}">
+    <rect width="${W}" height="${H}" fill="#fff"/>${head}
+    <text x="${cx - 6}" y="${top - 6}" font-size="9.5" text-anchor="end" fill="#64748b">ft</text>
+    <text x="${cx + cw / 2}" y="${top - 6}" font-size="9.5" text-anchor="middle" fill="#0c4a6e" font-weight="700">Water chance</text>
+    ${ticks.join('')}<path d="${path}" fill="#bae6fd" stroke="#0284c7" stroke-width="1"/>${bands}${summer}
+    <line x1="${x0 - 8}" x2="${x0 - 8}" y1="${top - 14}" y2="${H - bot}" stroke="#cbd5e1"/>
+    ${cols}${drill}
+    <text x="${x0}" y="${H - 4}" font-size="8.5" fill="#64748b">Bores used: top = distance, bottom = L/h, blue = water</text>
+  </svg>`;
+}
+
+function tableHtml(r) {
+  const row = (k, v, s = '') => `<tr><th>${k}</th><td>${v}</td><td class="muted">${s}</td></tr>`;
+  const srcs = r.sources.map((s, i) => row(`Water ${i + 1}`, both(s.d),
+    [s.own.length && (s.own.includes('crack') ? 'your crack' : s.own.join(', ')), s.of && `${s.seen} of ${s.of} bores`].filter(Boolean).join(' · '))).join('');
+  return `<table class="gw-table rep"><tbody>
+    ${srcs || row('Water', `<span class="muted">${r.used.strikes ? 'no clear depth' : `no test bore within ${STRIKE_KM} km`}</span>`)}
+    ${r.drill ? row('Drill to', `<b>${both(r.drill)}</b>`) : ''}
+    ${r.casing ? row('Casing', both(r.casing), r.hard != null ? `rock from ${ftm(r.hard)}` : '') : ''}
+    ${r.lph ? row('Water', `<b>${Math.round(r.lph.mid).toLocaleString('en-IN')} L/h</b>`, `${lphTxt(r.lph.lo)}–${lphTxt(r.lph.hi)} · ${r.lph.n} bores`) : ''}
+    ${r.dry ? row('Dry bores', `${r.dry.k} of ${r.dry.n}`, r.dry.k / r.dry.n > 0.3 ? 'risky spot' : '') : ''}
+    ${r.salt ? row('Salt', `<span class="tag ${r.salt[0]}">${r.salt[1]}</span>`, `EC ${Math.round(r.ec)} µS/cm`) : ''}
+    ${r.drink ? row('Drinking', r.drink) : ''}
+    ${r.summer ? row('Summer level', both(r.summer)) : ''}
+    ${r.rock ? row('Rock', esc(r.rock)) : ''}
+  </tbody></table>`;
+}
+
+/** Opens the report for a point. `own`/`crack`: see reportAt. */
+export async function openReport(lat, lon, { title = 'Water report', own = [], crack = null } = {}) {
+  const pn = panel({ title, body: '<div class="loading"><span class="spinner"></span> Reading drilled bores nearby…</div>',
+    foot: `<button class="btn water" data-a="share" disabled>${icon('share')} Share</button>` });
+  let r;
+  try { r = await reportAt(lat, lon, { own, crack }); } catch (err) { pn.body.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; return; }
+  if (!r) { pn.body.innerHTML = `<p class="note">No government test bore or water sample within ${R_KM} km. Add your own bores nearby (with the depths where water came in) for a report.</p>`; return; }
+  const u = r.used;
+  pn.body.innerHTML = `${tableHtml(r)}
+    <div class="gw-profile">${reportSvg(r)}</div>
+    <p class="small muted">From ${u.n ? `${u.n} govt test bore${u.n > 1 ? 's' : ''} (nearest ${fmtDist(u.nearest * 1000)})` : 'no govt test bore'}${u.own ? ` and ${u.own} of your bore${u.own > 1 ? 's' : ''}` : ''}${u.crack ? `; your bores' crack at ${ftm(u.crack.d)}` : ''}. Water depths are where bores here struck water: each can be ±10 m off at your spot. Record where water comes in to sharpen it.</p>`;
+  const sh = $('[data-a="share"]', pn.el);
+  sh.disabled = false;
+  sh.onclick = async () => {
+    try {
+      const svg = reportSvg(r, { title }), file = await svgToPng(svg, 'water-report.png', 1080, Math.round(1080 * (74 + 430) / 360));
+      shareOrDownload({ title, text: `${title}: ${r.sources.map((s, i) => `water ${i + 1} at ${ftm(s.d)}`).join(', ')}${r.drill ? `; drill to ${ftm(r.drill)}` : ''}${r.lph ? `; ~${Math.round(r.lph.mid)} L/h` : ''}`, file });
+    } catch { toast('Could not make the image'); }
+  };
+}

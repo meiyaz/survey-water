@@ -1,6 +1,7 @@
 // Borewells: precise GPS marking, records, readings, photos, guide-to, new-site check.
 // Borewells are located purely by coordinates (no survey-number linkage).
-import { openCompare, boreGroup, boreGroups } from './compare.js';
+import { openCompare, boreGroup, boreGroups, crackAt } from './compare.js';
+import { openReport } from './report.js';
 import { map, fitBounds, flyTo, getLastFix, nextFix, pickOnMap, enableOverlay, isMeasuring } from './map.js';
 import { siteContext, prospectFromLandform } from './sources.js';
 import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg, openProfile, fmtDepth as gwDepth, trendText } from './groundwater.js';
@@ -251,6 +252,7 @@ export async function nearbyRecords(lat, lon, firstId) {
       pumpLow: an?.ok ? an.maxLvl * FT : calc ? calc.sim.lowest * FT : null, testDate: an?.ok ? tests[tests.length - 1].date : null,
       mainD: an?.ok ? (an.main ? an.main.ft * FT : null) : calc?.main?.add != null ? calc.main.ft * FT : null, calcHp: calc ? w.motorHp : null,
       strikes: strikesOf(w).map(x => ({ d: x.ft * FT, q: x.q ?? null })), dry: w.status === 'dry', color: (STATUS[w.status] || STATUS.working).color,
+      lph: w.status === 'dry' ? 0 : yieldLphOf(w), lat: w.lat, lon: w.lon,
     };
   }));
 }
@@ -360,6 +362,12 @@ export async function flowFrom() {
 }
 /** The same tools for a point already chosen (the land screen). */
 export const depthAt = async (lat, lon, title) => openProfile(lat, lon, await profileOpts(lat, lon, null, title));
+/** The water report for a point, with your bores nearby and the crack they share. */
+export async function reportAt(lat, lon, title = 'Water report', firstId = null) {
+  const [own, crack] = await Promise.all([nearbyRecords(lat, lon, firstId), crackAt(lat, lon).catch(() => null)]);
+  openReport(lat, lon, { title, own, crack });
+}
+export async function reportHere() { const at = await placeNow(SPOT); reportAt(at.lat, at.lon, `Water report · ${at.w ? at.label : at.how === 'gps' ? 'here' : 'this spot'}`, at.w?.id); }
 export const flowAt = (lat, lon, title, onClose) => openFlowMap(lat, lon, { title, onClose });
 export const pumpAt = (lat, lon) => openPump({}, lat, lon);
 export async function pumpFrom() { const at = await placeNow(MOTOR); openPump(at.w || {}, at.lat, at.lon); }
@@ -546,6 +554,7 @@ export async function showWell(id, { fly = false } = {}) {
     ${w.notes ? `<div class="note" style="white-space:pre-wrap">${esc(w.notes)}</div>` : ''}
     <div class="row">
       ${cand ? `<button class="btn" data-a="recheck">${icon('site')} Re-check site</button>` : ''}
+      <button class="btn water" data-a="report">${icon('doc')} Water report</button>
       <button class="btn" data-a="depth">${icon('drop')} Water depth</button>
       <button class="btn" data-a="share">${icon('share')} Share</button>
       <button class="btn danger" data-a="del">${icon('trash')} Delete</button>
@@ -561,6 +570,7 @@ export async function showWell(id, { fly = false } = {}) {
   b.querySelector('[data-a="reading"]')?.addEventListener('click', () => addReading(w));
   b.querySelector('[data-a="recheck"]')?.addEventListener('click', () => runSiteCheck(w.lat, w.lon, { acc: w.acc, existing: w }));
   b.querySelector('[data-a="depth"]').onclick = async () => openProfile(w.lat, w.lon, await profileOpts(w.lat, w.lon, w.id, `Water depth at ${w.code}`));
+  b.querySelector('[data-a="report"]').onclick = () => reportAt(w.lat, w.lon, `Water report · ${w.code}`, w.id);
   b.querySelector('[data-a="flow"]').onclick = () => openFlowMap(w.lat, w.lon, { title: `${w.code}${w.name ? ` · ${w.name}` : ''}`, onClose: () => showWell(w.id) });
   b.querySelector('[data-a="cmp"]')?.addEventListener('click', () => openCompare(boreGroup(w), { back: () => showWell(w.id) }));
   b.querySelectorAll('[data-a="dlog"]').forEach(x => { x.onclick = () => openDrillLog(w); });
@@ -801,7 +811,8 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
       <button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
     <div class="card" style="border-left:6px solid ${col}"><div class="small muted">Indicative rating</div><div class="big-num" style="color:${col}">${r.level}</div>
       <ul style="margin:6px 0 0;padding-left:0;list-style:none;font-size:14.5px;line-height:1.5">${r.reasons.map(([s, t]) => `<li><b style="color:${s === '+' ? '#1d8f4e' : s === '–' ? '#d32f2f' : '#a15c00'};display:inline-block;width:16px">${s}</b>${esc(t)}</li>`).join('')}</ul></div>
-    <div class="row"><button class="btn water" data-a="save">${icon('save')} ${existing ? 'Update site' : 'Save as candidate'}</button><button class="btn" data-a="gwp">${icon('layers')} ISRO prospects map</button></div>
+    <button class="btn water" style="width:100%;margin-bottom:8px" data-a="report">${icon('doc')} Water report: depths, drill, yield, salt</button>
+    <div class="row"><button class="btn" data-a="save">${icon('save')} ${existing ? 'Update site' : 'Save as candidate'}</button><button class="btn" data-a="gwp">${icon('layers')} ISRO prospects map</button></div>
     ${existing || onBack ? '' : `<button class="btn" style="width:100%;margin-top:8px" data-a="exact">${icon('gps')} Check the exact spot where I stand</button><p class="small muted" style="margin:6px 0 0">This is for the purple mark on the map. For another place, move the map there and tap Check site again.</p>`}
     <div class="section-title">Water depth here</div>
     ${gw ? `${gwSummaryHtml(gw)}<div class="gw-profile">${profileSvg(gw, bores)}</div>
@@ -821,11 +832,12 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
       ${loc.avgDepthOk ? `<dt>Avg depth of yielding wells</dt><dd>${showDepth(loc.avgDepthOk)}</dd>` : ''}
       ${loc.avgSwl ? `<dt>Avg water level nearby</dt><dd>${showDepth(loc.avgSwl)}</dd>` : ''}
     </dl>
-    <p class="note warn">This is a screening guide from satellite images, public maps and your own records – not a guarantee of water. Before drilling, get a geophysical (resistivity) survey done at the exact point and compare a few candidate sites.</p>`, 'half');
+    <p class="note warn">A guide, not a guarantee. Open the <b>Water report</b> and survey the exact spot before drilling.</p>`, 'half');
   const b = sheet.body;
   const cleanup = () => { group.removeLayer(circle); if (candMarker) { map.removeLayer(candMarker); candMarker = null; } };
   b.querySelector('[data-a="close"]').onclick = () => { cleanup(); onBack ? onBack() : existing ? showWell(existing.id) : boreHome(); };
   b.querySelector('[data-a="gwp"]').onclick = () => enableOverlay('gwp', true);
+  b.querySelector('[data-a="report"]').onclick = () => reportAt(lat, lon, 'Water report · this site', existing?.id);
   b.querySelector('[data-a="exact"]')?.addEventListener('click', async () => { cleanup(); const p = await captureGps('Check this spot'); if (p) runSiteCheck(p.lat, p.lon, { acc: p.acc, pos: p }); else boreHome(); });
   b.querySelector('[data-a="depth"]')?.addEventListener('click', async () => openProfile(lat, lon, { ...(await profileOpts(lat, lon, null, 'Water depth at this site')), bores }));
   b.querySelector('[data-a="flow"]').onclick = () => { cleanup(); openFlowMap(lat, lon, { title: 'This site', onClose: () => runSiteCheck(lat, lon, { acc, pos, existing, onBack }) }); };

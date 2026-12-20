@@ -330,7 +330,7 @@ function summaryHtml(a, title) {
       : `Underground water here moves toward the ${toward}; the water table drops about <b>${a.perKm.toFixed(a.perKm < 10 ? 1 : 0)} m per km</b>.`);
   if (where === 'ridge') lines.push('This spot is on <b>high ground</b>: underground water flows away from it on most sides, so only rain falling close by feeds it. Bores on high ground usually give less water and dry up sooner.');
   else lines.push(`Water reaching this spot soaks in over about <b>${ha < 100 ? Math.round(ha) : Math.round(ha / 10) * 10} ha</b> (${Math.round(ac)} acres) of land${a.fromDeg != null ? `, mostly to the <b>${dirName(a.fromDeg)}</b>` : ''}, up to ${a.farM >= 1000 ? `${(a.farM / 1000).toFixed(1)} km` : `${Math.round(a.farM / 10) * 10} m`} away${a.edge ? ' – and more beyond the map' : ''} (yellow shading). ${where === 'valley' ? 'It sits in a <b>valley</b> where underground water from a large area gathers – usually the better place for borewells.' : where === 'hollow' ? 'Spots where water gathers are usually the better places for borewells.' : 'It is on a <b>slope</b>: water from the land above passes through on its way downhill.'}`);
-  if (where !== 'ridge') lines.push('Rain soaking into the shaded land feeds this spot. Farm ponds, recharge pits or check dams there – best on the yellow line, close to the spot – put water back where this bore can use it.');
+  if (where !== 'ridge') lines.push('Rain on the shaded land feeds this spot. A pond or recharge pit there, near the yellow line, refills this bore.');
   if (a.regional) lines.push(`Across the wider area (${a.regional.n} govt wells within 10 km), the water table slopes down toward the <b>${dirName(a.regional.deg)}</b>, about ${a.regional.perKm.toFixed(1)} m per km.`);
   lines.push(`Ground here is about ${Math.round(a.groundHere)} m above sea level; the water table about ${Math.round(a.tableHere)} m.`);
   const key = (sw, t) => `<div class="flow-k"><span class="sw" style="${sw}"></span><span>${t}</span></div>`;
@@ -344,7 +344,7 @@ function summaryHtml(a, title) {
       ${key('background:rgba(250,204,21,.45)', 'Shaded – land whose rain soaks in and flows to this spot')}
       ${key('border-top:1.5px dashed #7dd3fc;height:0', 'Dashed lines – height of the water table (m above sea level)')}
     </div>
-    <p class="small muted">How it is worked out: in hard rock the water table follows the land, more gently. Ground height (SRTM via AWS Terrain Tiles, ~30 m) is smoothed over about 500 m, and the depth to water from ${a.stations ? `${a.stations} nearby govt ${a.usedDug ? 'open ' : ''}wells` : 'nearby wells (none within 15 km – the land alone was used)'} is taken off it. This is the shallow water. Deep cracks (300–800 ft) can bring water from farther away along crack lines that no public map shows.</p>
+    <p class="small muted">Ground height, smoothed, less the depth to water in ${a.stations ? `${a.stations} nearby govt ${a.usedDug ? 'open ' : ''}wells` : 'nearby wells (none within 15 km – the land alone was used)'}. Shallow water only: deep cracks can bring water from farther.</p>
     <div class="row"><button class="btn" data-a="fit">${icon('target')} Show whole area</button><button class="btn water" data-a="close2">Done</button></div>`;
 }
 

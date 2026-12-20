@@ -10,7 +10,7 @@ import { startTamil } from './i18n.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 
 /** Light up a tab: 'map' or 'places'. Tools only opens its list. */
 export function setTab(t) { $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t)); }
@@ -147,7 +147,8 @@ function openAbout() {
         <li>Summer greenness – Sentinel-2 satellite images, © <b>Copernicus / ESA</b>, through Microsoft Planetary Computer. Crack lines and landform (1:50,000, every state) – <b>NRSC / ISRO Bhuvan</b>. Both are asked for map squares about 4 km wide, never for your exact point.</li>
         <li>Ground height – SRTM (NASA), via AWS Terrain Tiles. Rock type where no government well says – <b>Macrostrat</b> world geology map (CC BY 4.0).</li>
         <li>Ground Water Prospects – <b>NRSC / ISRO Bhuvan</b>.</li>
-        <li>Water levels in about 37,000 government observation wells across India – <b>Central Ground Water Board</b> and the state ground water departments of Tamil Nadu, Karnataka, Kerala, Andhra Pradesh, Telangana, Maharashtra, Madhya Pradesh, Rajasthan and West Bengal, published on the National Water Data Portal (NWDP; licences differ by dataset, some non-commercial). Fetched for the area you look at; refreshed when the app is updated.</li>
+        <li>Where water was struck, yield and salt in about 7,800 government test borewells – <b>Central Ground Water Board</b> exploration logs, via <b>India-WRIS</b>. Salt and fluoride from about 20,000 groundwater quality stations – CGWB and the state departments, via NWDP.</li>
+        <li>Water levels in about 44,000 government observation wells across India – <b>Central Ground Water Board</b> and the state ground water departments of Tamil Nadu, Karnataka, Kerala, Andhra Pradesh, Telangana, Maharashtra, Madhya Pradesh, Rajasthan and West Bengal, published on the National Water Data Portal (NWDP; licences differ by dataset, some non-commercial). Fetched for the area you look at; refreshed when the app is updated.</li>
         <li>Tamil Nadu only: survey parcels, villages, soil, and a landform map that also gives how deep the rock is weathered – <b>TNGIS</b>, Government of Tamil Nadu. Streams and tanks: TNGIS in Tamil Nadu, <b>OpenStreetMap</b> elsewhere.</li>
         <li>Rain, forecast and crop water use – <b>Open-Meteo</b> (CC BY 4.0). Sunshine – <b>NASA POWER</b>. They are sent your position rounded to about 1 km, and nothing else. Crop factors – FAO-56. Solar pump output – MNRE / SECI specification.</li>
         <li>Satellite imagery – Esri World Imagery. Streets – © OpenStreetMap contributors. Place search – Nominatim.</li>

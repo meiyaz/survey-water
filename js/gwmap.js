@@ -101,10 +101,10 @@ function openKey() {
   const rows = SCALE.map(([t, c]) => { const a = fmtDepth(lo), z = fmtDepth(t); const lab = t === Infinity ? `deeper than ${a}` : lo === 0 ? `up to ${z}` : `${a} to ${z}`; lo = t; return `<div class="gw-key"><span style="background:${c}"></span>${lab}</div>`; }).join('');
   const p = popover(`<h3>Groundwater map</h3>
     <div class="section-title">Zoomed in: chance of a good bore</div>${fieldLegend()}
-    <p class="small">Compared with typical farm land. It joins four things: how green each field stays in summer (satellite, 10 m), crack lines in the rock, how the ground lies, and how deeply the rock is weathered.</p>
+    <p class="small">Compared with typical farm land: summer greenness, crack lines, lie of the land and weathering depth.</p>
     <p class="small muted">Checked against 289 government open wells: around the greenest third, water stood at about ${fmtDepth(6)} in summer, against ${fmtDepth(8.6)} around the driest third. That is a real but modest link, so read this as a better or poorer chance, not a promise.</p>
     <div class="section-title">Zoomed out: water depth in summer</div><div class="gw-scale">${rows}</div>
-    <p class="small muted">From about 5,000 government wells. Fields next to each other share nearly the same water depth. What changes from field to field is how much a bore gives.</p>
+    <p class="small muted">From about 44,000 government wells. Next-door fields share nearly the same water depth: what differs is how much a bore gives.</p>
     <button class="btn" style="width:100%" data-a="off">${icon('close')} Hide this map</button>`);
   $('[data-a="off"]', p.el).onclick = () => { p.close(); setOverlay('gwmap', false); };
 }

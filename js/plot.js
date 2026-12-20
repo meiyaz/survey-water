@@ -9,7 +9,7 @@ import { rockAt } from './sources.js';
 import { estimateAt, summaryHtml as levelsHtml, profileSvg, fmtDepth } from './groundwater.js';
 import { openCompare } from './compare.js';
 import { strikesOf, showYield } from './bore.js';
-import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, boreAnalysis, depthAt, flowAt, pumpAt, STATUS } from './bore.js';
+import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, boreAnalysis, reportAt, depthAt, flowAt, pumpAt, STATUS } from './bore.js';
 import { rainLost, openHarvest } from './harvest.js';
 import { lphToInch } from './pumpcalc.js';
 import { costAt, getCostRates, openDrillCost } from './drillcost.js';
@@ -136,10 +136,11 @@ async function more(c, b, alive) {
   });
   Promise.all([r.gw, r.recs]).then(([gw, recs]) => {
     const el = put('#plDeep', gw ? `${levelsHtml(gw)}
-      <div class="gw-profile">${profileSvg(gw, recs)}</div><div class="row"><button class="btn" data-a="depth">${icon('drop')} Full depth profile</button><button class="btn" data-a="flow">${icon('nav')} Water flow map</button></div>`
+      <div class="gw-profile">${profileSvg(gw, recs)}</div><button class="btn water" style="width:100%;margin-bottom:6px" data-a="report">${icon('doc')} Water report</button><div class="row"><button class="btn" data-a="depth">${icon('drop')} Full depth profile</button><button class="btn" data-a="flow">${icon('nav')} Water flow map</button></div>`
       : `<p class="hint">No government water-level well with recent readings within 15 km.</p><button class="btn" style="width:100%" data-a="flow">${icon('nav')} Water flow map</button>`);
     if (!el) return;
     $('[data-a="depth"]', el)?.addEventListener('click', () => depthAt(at.lat, at.lon, `Water depth in ${c.name}`));
+    $('[data-a="report"]', el)?.addEventListener('click', () => reportAt(at.lat, at.lon, `Water report · ${c.name}`));
     $('[data-a="flow"]', el).onclick = () => flowAt(at.lat, at.lon, c.name, c.again);
     const near = recs.filter(x => x.dist <= 5000).slice(0, 5), mine = getWells();
     const n = put('#plNear', near.length ? `<ul class="list">${near.map(x => `<li data-id="${esc(x.id)}"><span class="swatch" style="background:${x.color}"></span><div class="grow"><div class="t">${esc(x.code)}${x.name ? ` · ${esc(x.name)}` : ''}</div><div class="s">${(STATUS[mine.find(w => w.id === x.id)?.status] || STATUS.working).label} · ${fmtDepth(x.depth)} deep</div></div><div class="r">${fmtDist(x.dist)}</div></li>`).join('')}</ul>`

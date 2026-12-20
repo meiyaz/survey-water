@@ -187,7 +187,7 @@ export async function openPumpTest(w, { test: existing, onSaved } = {}) {
     title: `Pump test · ${w.code}`,
     onClose: () => clearInterval(timer),
     body: `
-      <p class="small" style="margin-top:4px">Find which crack (depth) feeds this bore. While the pump runs, note the water level inside the bore every few minutes. Each time it drops past a crack that was feeding the bore, it starts falling faster.</p>
+      <p class="small" style="margin-top:4px">Finds which crack feeds this bore: note the water level every few minutes while pumping. It falls faster after each feeding crack.</p>
       <details class="note"><summary><b>What you need</b></summary>
         <ul style="margin:6px 0 0;padding-left:18px">
           <li>A <b>water-level sounder</b> (a measuring tape with a probe that beeps at the water; borewell and pump shops sell or lend them), lowered through the gap beside the pump pipe.</li>

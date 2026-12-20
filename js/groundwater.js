@@ -199,7 +199,7 @@ export async function showStation(s) {
         <dt>Readings</dt><dd>${s.src === 't' ? 'Automatic sensor, monthly' : s.src === 'q' ? 'Manual, 4 times a year (CGWB)' : 'Manual, monthly'}</dd>
         <dt>Lat, Lon</dt><dd class="mono">${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</dd>
       </dl>
-      <p class="note">Depth to water = how far below ground the water stood in this government well. “After rains” and “summer” are the typical shallowest and deepest levels of the last 3 years. Source: Central Ground Water Board or the state ground water department, via the National Water Data Portal.</p>`,
+      <p class="note">Depth to water in this government well. After rains and summer: its usual levels in the last 3 years. Source: CGWB or the state, via NWDP.</p>`,
     foot: `<button class="btn" data-a="maps">${icon('pin')} Google Maps</button><button class="btn water" data-a="profile">${icon('drop')} Depth profile here</button>`,
   });
   $('[data-a="maps"]', pn.el).onclick = () => window.open(`https://www.google.com/maps?q=${s.lat},${s.lon}`, '_blank');
@@ -543,7 +543,7 @@ function profileLegend(e, recs) {
       ${row('background:#c3c8cf', `<b>Deep rock</b> – fewer cracks${cz.deepest > cz.bot ? `; water struck to ${fmtDepth(cz.deepest)} nearby` : ''}.`)}`
       : row('background:#c3c8cf', `<b>No readings</b> below the government wells.`)}
     ${dp ? row('background:linear-gradient(#f1f5f9 0 34%,#93c5ea 34% 67%,#2f7fc1 67%);border:1.5px solid #1f2937', `<b>Bore pipe</b> – water level in govt bores nearby (to ${fmtDepth(dp.reach)}).`) : ''}
-    ${recs.some(r => r.strikes?.length) ? row('background:#fff;border-bottom:4px solid #0369a1;border-radius:0', `<b>Blue zigzags</b> – water struck in recorded bores within 5 km, with the bore's code. Thicker = more water.`) : ''}
+    ${recs.some(r => r.strikes?.length) ? row('background:#fff;border-bottom:4px solid #0369a1;border-radius:0', `<b>Blue zigzags</b> – water struck in your bores within 5 km. Thicker = more water.`) : ''}
     ${e.latest != null ? row('background:#0f766e;clip-path:polygon(0 0,100% 0,50% 90%)', `<b>Now</b> – latest reading.`) : ''}
     ${recs.length ? row('background:#e5e7eb;border:1px solid #475569', `<b>Your bores</b> – <span style="color:#0ea5e9">●</span> water struck, <span style="color:#1d4ed8">▼</span> level, <span style="color:#ea580c">┄</span> level while pumping; red = dry.`) : ''}
   </div>`;
@@ -558,7 +558,7 @@ function describeDepth(e, recs, d) {
       : d < e.deep5 ? 'Drought band – dries out only in the worst years'
         : d < wb ? `Wet all year in nearby ${wells} wells`
           : !isHardRock(e.rock) ? 'Below the government wells – no readings'
-            : d < (cz?.bot ?? 0) ? 'Cracked rock – cracks are common at this depth, and most borewell water here comes from this zone. Whether a crack crosses your bore at exactly this depth changes from spot to spot'
+            : d < (cz?.bot ?? 0) ? 'Cracked rock – most bore water here comes from this zone'
               : `Deep rock – cracks are fewer; bores find water this deep only at some spots${cz?.deepest >= d ? ` (records nearby struck water as deep as ${fmtDepth(cz.deepest)})` : ''}`;
   const out = [`<div class="gw-ro-d">${fmtDepth(d)} <span>below ground</span></div>`, `<div>${zone}.</div>`];
   if (dp) {
@@ -600,7 +600,7 @@ function depthTable(e, recs) {
     ${layer(e.layered ? `Open wells (${e.picks.length}, nearest ${fmtDist(e.nearest)})` : `Government wells (${e.picks.length}, nearest ${fmtDist(e.nearest)})`, e)}
     ${e.deep ? layer(`Govt borewells (${e.deep.picks.length}, nearest ${fmtDist(e.deep.nearest)})`, e.deep) : ''}
     ${own}</tbody></table>
-    <p class="small muted">“Typical” blends the nearby wells by distance, so the nearest counts most. “Each nearby well” shows how much they differ from each other: in hard rock, a few hundred metres can change the level by that much. Readings you take in your own bore are the most accurate for it.</p>`;
+    <p class="small muted">Typical: nearby wells blended by distance. Your own readings are the most accurate.</p>`;
 }
 
 /** Typical level in each calendar month over the last 3 years, blended like the estimate. */
@@ -707,7 +707,7 @@ export async function openProfile(lat, lon, { title = 'Water depth here', bores:
     ${wellsList(e.layered ? 'Open (dug) wells used' : 'Government wells used', e.picks)}
     ${e.deep ? wellsList('Government borewells used', e.deep.picks) : ''}
     ${e.dryDug ? `<p class="note">${e.dryDug} nearby dug well${e.dryDug > 1 ? 's' : ''} went dry in the last 3 years, so the summer level was at least that deep there.</p>` : ''}
-    <p class="note warn">This shows where water <b>stands</b> in wells nearby, not where a new borewell will strike water. In hard rock, water-bearing cracks can be at very different depths a few hundred metres apart. Use it with your own and your neighbours' records, and get a resistivity survey before drilling.</p>`;
+    <p class="note warn">This shows where water <b>stands</b>, not where a bore strikes it. For that, open the <b>Water report</b>.</p>`;
 
   // Tap-to-read: a cursor line on the drawing and what that depth means
   const gp = $('.gw-profile', pn.body), ro = $('.gw-ro-text', pn.body), roBtns = $('.gw-ro-btns', pn.body);

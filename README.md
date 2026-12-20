@@ -13,6 +13,7 @@ Government sites publish the pieces, each on its own site and at its own scale: 
 | Your land | A boundary and an area | The 3 best points in it, with the reasons for each |
 | Next step | – | Depth, cost, water a day, rain water lost, and a guide to walk to the point |
 | Neighbours' bores | Not recorded | Your own records of depth, water strikes and yield improve the answer |
+| Where water comes in | Test-bore logs in PDF reports and a map viewer | A **water report** for any point: Water 1, 2, 3, drill depth, casing, yield, dry-bore count, salt |
 
 ## How it works
 
@@ -69,6 +70,8 @@ Pink circles on the map mark where crack lines cross.
 
 ### Depth, flow and pump
 
+- **Water report** gives, for any point, what a borewell surveyor's report gives: the depths where water is likely to come in (Water 1, 2, 3), how deep to drill, casing length, yield (L/h), how many bores nearby came out dry, salt and whether the water is fit to drink, summer water level and rock. It is built only from bores that were really drilled: the nearest 14 CGWB test borewells within 40 km (where each struck water, its yield, depth to hard rock and salt; water depths only from those within 15 km), the nearest groundwater quality stations, and your own bores within 1 km. A bore 2 km away counts half as much as one at the point; your bore 150 m away counts three times as much. Water depths are the peaks of a smoothed count of every strike by depth. With three of your bores on one crack (see *Compare*), the depth where that crack runs under the point counts most of all. A drawing shows the chance of water by depth beside the bores used, each with its strikes and yield, and can be shared as an image.
+
 - **Water depth** shows a layered profile of the ground at any spot, down to the depth you drill to (600 ft by default in hard rock; 300–1500 ft selectable): the open-well water table (dry, seasonal, drought and wet-all-year zones), the water level inside nearby government borewells, hard rock below, and every water strike from your own and your neighbours' borewell records within 5 km. The depth scale is true to size (or stretched near the top), with labelled ticks; tap anywhere on the profile to read the exact depth and what lies there. A table gives each level with the range across the nearby wells, a chart shows the typical level month by month, and your own measured levels and pump-test results are drawn on your bores. In hard rock the profile also shows the **cracked zone** (from the top of the rock down to the depth of nearby government borewells, where most bore water comes from) as a plain band. Cracks are drawn only where water was really struck in a recorded bore, with that bore's code. It works for existing and planned bores, and the main result shows on each borewell's own screen. An optional **pump test** with a water-level sounder can check it and replace the estimated yield with a measured one.
 - **Water flow map** draws, for any spot or borewell, which way the shallow groundwater moves (arrows), where it gathers (blue lines), the land whose rain feeds the spot (shaded) and the main path into it, from ground height and nearby water levels.
 - The **Govt-scheme wells (MGNREGA)** layer shows open wells built under the rural job scheme and the recharge pits built beside existing borewells and open wells, colour-coded, from ISRO Bhuvan.
@@ -81,6 +84,7 @@ Pink circles on the map mark where crack lines cross.
 | Low-water warning | Expected water level and water a day for the next 12 months, the cracks at risk, and how this year's rain compares with usual. |
 | Pipe, cable & solar | Pipe size, copper cable size, and solar pump and panel size for the bore. |
 | Best spot in my land | The same analysis as tapping a land, for the field in the middle of the map or where you stand. |
+| Water report | Water 1, 2, 3, drill depth, casing, yield, dry bores, salt and rock for the spot, from drilled bores. |
 | Check one site, Water depth, Water flow map | For any single spot. |
 | Walk my land | Walk round the boundary and mark each corner: area and side lengths, then the full analysis. |
 | Save rain water | Rain that runs off a field in a usual year, with recharge pit and farm pond sizes. |
@@ -145,6 +149,18 @@ How the depth profile is worked out: open (dug) wells and borewells are kept apa
 
 Government borewells are mostly shallower than farm borewells (median 60 m / 200 ft; only 31 of 1,685 deeper than 150 m / 490 ft), so below them the profile relies on your own records: add each borewell you know of with its total depth and each depth where water was struck, and they appear as pipes and blue cracks in the profile.
 
+### Refreshing the test-bore and quality data
+
+`data/bh/` holds the CGWB test borewells and groundwater quality stations, in the same 1° squares (about 2.3 MB in all).
+
+```
+python tools/build_logs.py
+```
+
+It reads the CGWB exploration logs from India-WRIS (wells, zones where water was struck, zones tapped) and the groundwater quality tables from NWDP (CGWB chemical parameters for every state; Tamil Nadu, Kerala, West Bengal and Chhattisgarh state sets) into `bhraw/` (git ignores it), keeps quality samples since 2012 (the median of each station's latest four), and rewrites `data/bh/`. In hard rock, where a log has no struck zones, the tops of its tapped zones are used. Then bump `VERSION` and push.
+
+How good the water depths are was checked on the logs themselves, hiding each test bore and predicting it from the others: a predicted depth fell within ±10 m of a real strike 51% of the time (random depths: 41%). Pairs of bores less than 500 m apart matched 66% of the time (random 47%), 2–4 km apart 53–55%. Salt and depth to hard rock carry over well (nearby bores differ by about 1.5× and 2–6 m); yield does not (2.5–3× even 500 m apart).
+
 ## Files
 
 | File | Purpose |
@@ -173,6 +189,7 @@ Government borewells are mostly shallower than farm borewells (median 60 m / 200
 | `js/drillcost.js` | Drilling cost by depth |
 | `js/groundwater.js` | Government water-level wells: map layer, well details and chart, depth estimate, layered depth profile |
 | `data/gw/`, `tools/build_groundwater.py` | Government wells across India in 1° squares, and the script that rebuilds them |
+| `js/report.js`, `data/bh/`, `tools/build_logs.py` | Water report; CGWB test borewells and quality stations in 1° squares, and the script that rebuilds them |
 | `js/states.js` | Which Bhuvan state map (crack lines, landform, prospects) covers which area |
 | `js/sources.js` | TNGIS / Bhuvan / OpenStreetMap / Macrostrat requests; `inTN` decides where TNGIS is asked |
 | `js/geo.js` | Projection, area/distance, units (cents, acres, Ha.Are), coordinate parsing |
@@ -186,6 +203,7 @@ Government borewells are mostly shallower than farm borewells (median 60 m / 200
 - **Survey maps are Tamil Nadu only.** Other states keep their land records on separate Bhunaksha sites with no open map service; there, draw or walk the land. Within Tamil Nadu, a few villages have no digitised parcels. Its server sometimes leaves a request hanging, so the app sends a backup request after 6 s (8 s for survey lists) and shows *Try again* only if nothing answers within 25–30 s.
 - **Groundwater prospects** from Bhuvan are shown as a coloured map with its legend. Depth and yield values are not readable outside Bhuvan's authorised access. A site rating is a screening aid, not a hydrogeological survey.
 - **Water depth is where water *stands*, not where a new bore will strike it.** The profile shows water levels in nearby government wells. In hard rock (most of peninsular India), a new borewell's water comes from cracks whose depth varies from spot to spot, and levels can differ a lot within a few hundred metres. Use it with your own and neighbours' borewell records and a resistivity survey.
+- **Water report depths are where bores nearby struck water, not a reading at your spot.** Cracks change within metres, so each depth can be ±10 m off, and the yield of two bores 500 m apart often differs 3 times. Test bores are dense in Tamil Nadu and Kerala (about 1,800 with struck depths) and sparse elsewhere: in many districts of Karnataka, Madhya Pradesh, Rajasthan and Uttar Pradesh the nearest is 20–40 km away, and there the report gives no water depths. Uttar Pradesh and Rajasthan publish few quality samples on NWDP. Your own bores, with where water came in, make the report far closer: record them.
 - **Pump test** (optional) needs a water-level sounder and readings taken carefully. It finds a crack only as the level passes it, so cracks deeper than the lowest pumping level show up only through the drilling record. The crack lines on the map are from 1:50,000 mapping, so their place can be off by tens of metres.
 - **Water flow map** shows the shallow water in the weathered rock, worked out from ground height (SRTM, about 30 m detail, smoothed) and the depth to water in government wells – a model, not a survey. Deep cracks can carry water in other directions.
 - **Pump analysis** is calculated, not measured. It assumes the driller's inches were measured over a V-notch (1 inch ≈ 600 L/hr), that inflow rises in step with how far the level is drawn down (full yield near the bottom, less when the water level is deeper), that cracks above the water give nothing, and a pump efficiency of 40% (editable). A pump test with a bucket flow gives far better numbers.
@@ -205,4 +223,4 @@ Government borewells are mostly shallower than farm borewells (median 60 m / 200
 - **GPS accuracy** depends on the phone and the sky view: 3–6 m is typical for averaged fixes on a good phone.
 - **Offline:** the app and any map tiles you have already viewed work without signal; a land analysed before opens again; new places need a connection. Government wells download for each area the first time you look at it and are then kept for offline use.
 
-Satellite greenness: contains modified Copernicus Sentinel data, via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/); crack lines © NRSC / ISRO Bhuvan. Pit and pond guidance: [ICAR farm ponds](https://epubs.icar.org.in/index.php/IndFarm/article/view/131369), [ICAR recharge](https://epubs.icar.org.in/index.php/IndFarm/article/download/131379/48716/344629), [TNAU](https://agritech.tnau.ac.in/agriculture/agri_majorareas_dryland_enggmeasures_farm_ponds.html). Map imagery © Esri, Maxar, Earthstar; streets © OpenStreetMap contributors; cadastral and thematic data © TNGIS, Government of Tamil Nadu; groundwater prospects © NRSC / ISRO Bhuvan; weather by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, free for non-commercial use); sunshine from NASA POWER; water levels © Central Ground Water Board and the state ground water departments (TN, KA, KL, AP, TS, MH, MP, RJ, WB), via the National Water Data Portal (NWDP); rock type from the [Macrostrat](https://macrostrat.org/) world geology map (CC BY 4.0); streams outside Tamil Nadu © OpenStreetMap contributors; ground height: SRTM (NASA) via AWS Terrain Tiles; MGNREGA assets © Ministry of Rural Development / NRSC Bhuvan.
+Satellite greenness: contains modified Copernicus Sentinel data, via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/); crack lines © NRSC / ISRO Bhuvan. Pit and pond guidance: [ICAR farm ponds](https://epubs.icar.org.in/index.php/IndFarm/article/view/131369), [ICAR recharge](https://epubs.icar.org.in/index.php/IndFarm/article/download/131379/48716/344629), [TNAU](https://agritech.tnau.ac.in/agriculture/agri_majorareas_dryland_enggmeasures_farm_ponds.html). Map imagery © Esri, Maxar, Earthstar; streets © OpenStreetMap contributors; cadastral and thematic data © TNGIS, Government of Tamil Nadu; groundwater prospects © NRSC / ISRO Bhuvan; weather by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, free for non-commercial use); sunshine from NASA POWER; water levels © Central Ground Water Board and the state ground water departments (TN, KA, KL, AP, TS, MH, MP, RJ, WB), via the National Water Data Portal (NWDP); test borewell logs © Central Ground Water Board, via [India-WRIS](https://indiawris.gov.in); groundwater quality © CGWB and the state departments (TN, KL, WB, CG), via NWDP; rock type from the [Macrostrat](https://macrostrat.org/) world geology map (CC BY 4.0); streams outside Tamil Nadu © OpenStreetMap contributors; ground height: SRTM (NASA) via AWS Terrain Tiles; MGNREGA assets © Ministry of Rural Development / NRSC Bhuvan.

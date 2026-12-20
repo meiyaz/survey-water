@@ -280,7 +280,7 @@ export async function openPumpCalc(title, d) {
         <p class="small muted">Efficiency: how much of the motor's power ends up lifting water – about 35–45% for a farm submersible; lower when old or worn.</p>
         ${d.onManual ? `<button class="btn ghost" style="width:100%" data-a="manual">${icon('chart')} Check with real readings</button>` : ''}
       </details>
-      <p class="small muted">A calculated guide, not a measurement. Assumes: yield in inches measured over a V-notch (1 inch ≈ 600 L/hr, 2 inch ≈ 3,400 L/hr); the cracks give the full yield only when the level is drawn down near the bottom, and less when the water level is deeper; the bore and the cracks right around it hold twice the bore's own volume; the dry-run switch stops the motor when water reaches the pump.</p>`,
+      <p class="small muted">A calculated guide, not a measurement. 1 inch of water ≈ 600 L/hr, 2 inch ≈ 3,400 L/hr.</p>`,
     foot: '<button class="btn water" data-a="close" style="flex:1">Done</button>',
   });
   const el = pn.el;

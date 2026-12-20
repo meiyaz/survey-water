@@ -487,3 +487,14 @@ table.cmp { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px
 table.cmp th { text-align: left; font-weight: 600; color: var(--muted); padding: 4px 4px; border-bottom: 1px solid var(--line); }
 table.cmp td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
 table.cmp select { font-size: 13px; padding: 2px; max-width: 110px; }
+
+/* Water report */
+.gw-table.rep { table-layout: fixed; }
+.gw-table.rep th { width: 30%; }
+.gw-table.rep td:nth-child(2) { font-size: 15.5px; white-space: normal; width: 40%; }
+.gw-table.rep td:nth-child(3) { font-size: 12.5px; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 13px; font-weight: 700; }
+.tag.good { background: #dcfce7; color: #166534; }
+.tag.ok { background: #e0f2fe; color: #075985; }
+.tag.warn { background: #ffedd5; color: #9a3412; }
+.tag.bad { background: #fee2e2; color: #991b1b; }
