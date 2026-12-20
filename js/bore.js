@@ -216,35 +216,78 @@ async function pickPosition(title) {
 function typePosition(title) {
   return new Promise(resolve => {
     let done = false;
-    const c = map.getCenter();
-    const p = popover(`<h3>${esc(title)}</h3>
-      <div class="grid2">${field('Latitude', `<input id="tLat" inputmode="decimal" placeholder="${c.lat.toFixed(5)}">`)}${field('Longitude', `<input id="tLon" inputmode="decimal" placeholder="${c.lng.toFixed(5)}">`)}</div>
-      <p class="small muted" id="tMsg" style="margin:0 0 10px">Paste both at once, or type each.</p>
+    const p = popover(`<h3>${esc(title)}</h3>${llFields()}
       <div class="row"><button class="btn ghost" data-a="no">Cancel</button><button class="btn water" data-a="ok">${icon('check')} Use this</button></div>`, { onClose: () => { if (!done) resolve(null); } });
-    const la = $('#tLat', p.el), lo = $('#tLon', p.el);
-    bindLatLon(la, lo);
-    la.focus();
+    const ll = bindLatLon(p.el);
+    ll.la.focus();
     $('[data-a="no"]', p.el).onclick = () => p.close();
     $('[data-a="ok"]', p.el).onclick = () => {
-      const ll = readLatLon(la, lo);
-      if (!ll) { $('#tMsg', p.el).innerHTML = '<b style="color:#b91c1c">Latitude −90 to 90, longitude −180 to 180, in degrees like 11.35974.</b>'; return; }
-      done = true; p.close(); resolve({ lat: ll[0], lon: ll[1], acc: null, method: 'typed' });
+      const v = ll.read();
+      if (!v) { ll.say(BAD_LL, true); return; }
+      done = true; p.close(); resolve({ lat: v[0], lon: v[1], acc: null, method: 'typed' });
     };
   });
 }
-/** Two inputs for latitude and longitude: pasting both into either one fills both. */
-function bindLatLon(la, lo, onSet = () => {}) {
-  const both = el => {
-    const ll = parseCoords(el.value);
-    if (ll && /[,\s]/.test(el.value.trim())) { la.value = String(ll[0]); lo.value = String(ll[1]); onSet(); }
-  };
-  la.addEventListener('input', () => both(la)); lo.addEventListener('input', () => both(lo));
-  la.addEventListener('change', onSet); lo.addEventListener('change', onSet);
+const BAD_LL = 'Latitude −90 to 90, longitude −180 to 180, in degrees like 11.35974.';
+const LL_HINT = 'Paste “11.35974, 78.21012” into either box to fill both, or paste or type one.';
+/** The two boxes, a Paste button and a line for messages. */
+const llFields = (lat = null, lon = null) => `<div class="ll-box"><div class="grid2">
+    ${field('Latitude', `<input class="ll-lat mono" inputmode="decimal" autocomplete="off" placeholder="11.35974" value="${lat != null ? +lat.toFixed(7) : ''}">`)}
+    ${field('Longitude', `<input class="ll-lon mono" inputmode="decimal" autocomplete="off" placeholder="78.21012" value="${lon != null ? +lon.toFixed(7) : ''}">`)}</div>
+  <div class="ll-row"><button type="button" class="btn small" data-a="llpaste">${icon('doc')} Paste</button><p class="ll-msg small muted">${LL_HINT}</p></div></div>`;
+/** Points in pasted text: one per line ("lat, lon"), or one written over several lines ("Latitude : …"). */
+function pointsIn(text) {
+  const lines = String(text || '').split(/[\r\n;]+/).map(t => parseCoords(t)).filter(Boolean);
+  if (lines.length) return lines;
+  const one = parseCoords(String(text || '').replace(/\s+/g, ' '));
+  return one ? [one] : [];
 }
-const readLatLon = (la, lo) => {
-  const a = parseFloat(la.value.replace(',', '.')), b = parseFloat(lo.value.replace(',', '.'));
-  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && (a || b) ? [a, b] : null;
-};
+const NUM = /^\s*[-−]?\d{1,3}(?:[.,]\d+)?\s*°?\s*$/;
+/**
+ * Wires the boxes inside `root`: a pasted pair fills both, a pasted single number replaces only the box it goes
+ * into, and a pair typed into one box is split when you leave it. Returns {la, lo, read(), say(text, bad)}.
+ */
+function bindLatLon(root, onSet = () => {}) {
+  const la = $('.ll-lat', root), lo = $('.ll-lon', root), msg = $('.ll-msg', root);
+  const say = (t, bad = false) => { msg.textContent = t; msg.classList.toggle('bad', bad); };
+  const num = t => String(+t.trim().replace('−', '-').replace(',', '.').replace('°', ''));
+  const take = (text, box) => {
+    const pts = pointsIn(text);
+    if (pts.length) {
+      [la.value, lo.value] = pts[0].map(v => String(+v.toFixed(7)));
+      say(pts.length > 1 ? `${pts.length} points pasted: used the first (${la.value}, ${lo.value}).` : 'Latitude and longitude filled.');
+      onSet(); return true;
+    }
+    if (box && NUM.test(text)) {
+      box.value = num(text);
+      const v = +box.value, lim = box === la ? 90 : 180;
+      say(Math.abs(v) > lim ? BAD_LL : box === la ? 'Latitude set.' : 'Longitude set.', Math.abs(v) > lim);
+      onSet(); return true;
+    }
+    return false;
+  };
+  for (const box of [la, lo]) {
+    box.addEventListener('paste', e => {
+      const text = e.clipboardData?.getData('text/plain') || '';
+      if (take(text, box)) e.preventDefault();
+      else say('Could not read that. Paste like 11.35974, 78.21012', true);
+    });
+    box.addEventListener('change', () => { if (/[\s,;]\s*[-−]?\d/.test(box.value.trim()) && take(box.value, null)) return; onSet(); });
+  }
+  let last = la;
+  la.addEventListener('focus', () => { last = la; }); lo.addEventListener('focus', () => { last = lo; });
+  $('[data-a="llpaste"]', root).onclick = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!take(text, last)) say('Could not read that. Paste like 11.35974, 78.21012', true);
+    } catch { say('Long-press a box and tap Paste.', true); }
+  };
+  const read = () => {
+    const a = parseFloat(la.value.replace('−', '-').replace(',', '.')), b = parseFloat(lo.value.replace('−', '-').replace(',', '.'));
+    return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && (a || b) ? [a, b] : null;
+  };
+  return { la, lo, read, say };
+}
 
 export async function getPosition(title) {
   const how = await choosePlacement(title);
@@ -488,7 +531,7 @@ function openForm(w) {
       </div>
       ${field('Notes', `<textarea id="fNotes" placeholder="Rock type, fractures, failures, repairs…">${esc(w.notes || '')}</textarea>`)}
       <div class="section-title">Location</div>
-      <div class="card"><div class="grid2">${field('Latitude', `<input id="fLat" class="mono" inputmode="decimal" value="${w.lat != null ? +w.lat.toFixed(7) : ''}">`)}${field('Longitude', `<input id="fLon" class="mono" inputmode="decimal" value="${w.lon != null ? +w.lon.toFixed(7) : ''}">`)}</div>
+      <div class="card" id="fLL">${llFields(w.lat, w.lon)}
         <dl class="kv"><dt>Accuracy</dt><dd id="fAcc">${accText(w)}</dd></dl>
         <div class="row" style="margin-top:10px"><button type="button" class="btn small" data-a="regps">${icon('gps')} Re-capture GPS</button><button type="button" class="btn small" data-a="remap">${icon('target')} Adjust on map</button></div></div>`,
     foot: `<button class="btn ghost" data-a="cancel">Cancel</button><button class="btn water" data-a="save">${icon('check')} Save</button>`,
@@ -501,15 +544,14 @@ function openForm(w) {
   let owner = w.owner || 'mine';
   $$('#fOwner button', el).forEach(b => b.onclick = () => { owner = b.dataset.v; $$('#fOwner button', el).forEach(x => x.classList.toggle('on', x === b)); });
   const pos = { lat: w.lat, lon: w.lon, acc: w.acc, method: w.method, n: w.n, rms: w.rms, alt: w.alt, samples: w.samples };
-  const fLat = $('#fLat', el), fLon = $('#fLon', el);
-  const updPos = p => { Object.assign(pos, p); fLat.value = String(+pos.lat.toFixed(7)); fLon.value = String(+pos.lon.toFixed(7)); $('#fAcc', el).textContent = accText(pos); };
   // Typed in by hand: kept as typed, and no longer counted as a GPS fix
-  bindLatLon(fLat, fLon, () => {
-    const ll = readLatLon(fLat, fLon);
+  const fll = bindLatLon($('#fLL', el), () => {
+    const ll = fll.read();
     if (!ll || (Math.abs(ll[0] - pos.lat) < 1e-7 && Math.abs(ll[1] - pos.lon) < 1e-7)) return;
     Object.assign(pos, { lat: ll[0], lon: ll[1], acc: null, method: 'typed', n: null, rms: null, samples: null });
     $('#fAcc', el).textContent = accText(pos);
   });
+  const updPos = p => { Object.assign(pos, p); fll.la.value = String(+pos.lat.toFixed(7)); fll.lo.value = String(+pos.lon.toFixed(7)); fll.say(LL_HINT); $('#fAcc', el).textContent = accText(pos); };
   // Re-positioning temporarily hides the form panel
   $('[data-a="regps"]', el).onclick = async () => { el.hidden = true; const p = await captureGps('Re-capture position'); el.hidden = false; if (p) updPos(p); };
   $('[data-a="remap"]', el).onclick = async () => {
@@ -525,8 +567,8 @@ function openForm(w) {
   };
   $('[data-a="cancel"]', el).onclick = () => pn.close();
   $('[data-a="save"]', el).onclick = async () => {
-    const ll = readLatLon(fLat, fLon);
-    if (!ll) { toast('Check latitude and longitude: degrees like 11.35974, 78.21012', 4000); fLat.focus(); return; }
+    const ll = fll.read();
+    if (!ll) { toast('Check latitude and longitude: degrees like 11.35974, 78.21012', 4000); fll.say(BAD_LL, true); fll.la.focus(); return; }
     if (Math.abs(ll[0] - pos.lat) > 1e-7 || Math.abs(ll[1] - pos.lon) > 1e-7) Object.assign(pos, { lat: ll[0], lon: ll[1], acc: null, method: 'typed', n: null, rms: null, samples: null });
     const num = id => { const v = $(id, el).value; return v === '' ? null : +v; };
     const strikes = $$('#fStrikes .strike', el)

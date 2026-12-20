@@ -37,7 +37,7 @@ Government sites publish the pieces, each on its own site and at its own scale: 
 | Streams and tanks | OpenStreetMap, when its server answers | TNGIS | OpenStreetMap |
 | Survey number, boundary, FMB sketch, village, soil | – | TNGIS | – |
 
-**My places.** Saved lands, borewells and candidate sites. Borewells keep GPS-averaged positions (or a spot picked on the map, or latitude and longitude typed or pasted in, e.g. "Latitude : 11.35 Longitude : 78.21" from a GPS app or survey report; the same works in the search box), depth, water strikes, yield, pump, water-level readings and photos, and the compass guide walks you back to them.
+**My places.** Saved lands, borewells and candidate sites. Borewells keep GPS-averaged positions (or a spot picked on the map, or latitude and longitude typed or pasted in: pasting "11.35974, 78.21012" or "Latitude : 11.35 Longitude : 78.21" into either box fills both, a single number fills only its own box, and a Paste button reads the clipboard; the same works in the search box), depth, water strikes, yield, pump, water-level readings and photos, and the compass guide walks you back to them.
 
 ### The score (0–100)
 

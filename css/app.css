@@ -509,5 +509,10 @@ table.cmp select { font-size: 13px; padding: 2px; max-width: 110px; }
 .gw-table.cmp-rep td.best { background: #dcfce7; color: #166534; font-weight: 800; }
 .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: #0369a1; text-decoration: underline; cursor: pointer; }
 details.more { margin: 6px 0 4px; }
+.ll-box .field { margin: 6px 0; }
+.ll-row { display: flex; gap: 10px; align-items: center; margin: 2px 0 10px; }
+.ll-row .btn { flex: none; }
+.ll-msg { margin: 0; line-height: 1.35; }
+.ll-msg.bad { color: #b91c1c; font-weight: 600; }
 details.more > summary { cursor: pointer; font-weight: 600; color: #0369a1; padding: 8px 0; }
 .gw-table.cmp-rep tbody th { white-space: normal; max-width: 96px; font-size: 12.5px; line-height: 1.25; }
