@@ -1941,4 +1941,13 @@ export default {
   "What the map colours mean": "வரைபட நிறங்களின் பொருள்",
   "bore": "போர்",
   "Water report here": "இங்கே நீர் அறிக்கை",
+  "Latitude": "அட்சரேகை",
+  "Longitude": "தீர்க்கரேகை",
+  "Type lat, lon": "அட்ச, தீர்க்க ரேகை தட்டச்சு செய்",
+  "From a GPS app or a survey report.": "GPS செயலி அல்லது சர்வே அறிக்கையிலிருந்து.",
+  "Paste both at once, or type each.": "இரண்டையும் ஒரே முறை ஒட்டவும், அல்லது தனித்தனியாகத் தட்டச்சு செய்யவும்.",
+  "Use this": "இதைப் பயன்படுத்து",
+  "Typed in": "தட்டச்சு செய்தது",
+  "Latitude −90 to 90, longitude −180 to 180, in degrees like 11.35974.": "அட்சரேகை −90 முதல் 90, தீர்க்கரேகை −180 முதல் 180, 11.35974 போன்ற டிகிரியில்.",
+  "Check latitude and longitude: degrees like 11.35974, 78.21012": "அட்சரேகை, தீர்க்கரேகையைச் சரிபார்க்கவும்: 11.35974, 78.21012 போன்ற டிகிரி",
 };

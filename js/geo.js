@@ -206,7 +206,7 @@ export function toDMS(lat, lon) {
   return `${f(lat, 'N', 'S')} ${f(lon, 'E', 'W')}`;
 }
 
-/** Parse "11.05, 77.09", DMS, or a Google Maps URL. Returns [lat, lon] or null. */
+/** Parse "11.05, 77.09", "Latitude : 11.05 Longitude : 77.09", "11.05 N 77.09 E", DMS, or a Google Maps URL. Returns [lat, lon] or null. */
 export function parseCoords(str) {
   if (!str) return null;
   const s = str.trim();
@@ -214,6 +214,12 @@ export function parseCoords(str) {
   if (m) return valid(+m[1], +m[2]);
   m = s.match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
   if (m) return valid(+m[1], +m[2]);
+  // As a GPS app or a survey report writes it: "Latitude : 11.3597 Longitude : 78.2101" (any order, on one line or two)
+  const la = s.match(/(?<![a-z])lat(?:itude)?(?![a-z])\s*[:=]?\s*(-?\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])?/i), lo = s.match(/(?<![a-z])(?:lon|lng|long|longitude)(?![a-z])\s*[:=]?\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])?/i);
+  if (la && lo) return valid(+la[1] * (/s/i.test(la[2] || '') ? -1 : 1), +lo[1] * (/w/i.test(lo[2] || '') ? -1 : 1));
+  // Decimal degrees with N/E letters: "11.3597° N, 78.2101° E"
+  m = s.match(/^\s*(\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])\s*,?\s*(\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])\s*$/i);
+  if (m) return valid(+m[1] * (/s/i.test(m[2]) ? -1 : 1), +m[3] * (/w/i.test(m[4]) ? -1 : 1));
   const dms = [...s.matchAll(/(\d{1,3})\s*[°d]\s*(\d{1,2})?\s*['′m]?\s*(\d{1,2}(?:\.\d+)?)?\s*["″s]?\s*([NSEW])/gi)];
   if (dms.length === 2) {
     const v = x => { let r = +x[1] + (+x[2] || 0) / 60 + (+x[3] || 0) / 3600; if (/[SW]/i.test(x[4])) r = -r; return r; };
