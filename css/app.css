@@ -525,7 +525,11 @@ details.more > summary { cursor: pointer; font-weight: 600; color: #0369a1; padd
 .panel.panel-dark .panel-head { background: #031321; color: #e2e8f0; border-color: #0b2a40; }
 .panel.panel-dark .panel-head .icon-btn { color: #e2e8f0; }
 .loc { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.loc-top { text-align: center; }
+.loc-top { text-align: center; position: relative; width: 100%; }
+.loc-why { font-size: 12.5px; color: #cbd5e1; display: flex; flex-direction: column; gap: 1px; margin-top: 2px; }
+.loc-snd { position: absolute; right: 0; top: 0; width: 40px; height: 40px; border-radius: 50%; border: 1px solid #12405f; background: #0b2a40; font-size: 18px; }
+.loc-note { font-size: 12px; color: #94a3b8; text-align: center; margin: 0 8px; }
+.loc-chip.new b { color: #fbbf24; }
 .loc-name { font-size: 20px; font-weight: 800; letter-spacing: .3px; }
 .loc-kind { font-size: 13px; color: #94a3b8; min-height: 1em; }
 .loc-stage { width: min(100%, 400px); aspect-ratio: 1; }

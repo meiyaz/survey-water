@@ -28,7 +28,7 @@ const tools = () => [
     ['chart', 'Compare sites', 'Your sites and bores side by side', compareHere],
     ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', analyseHere],
     ['target', 'Check one site', 'Rates a single point for a new bore', checkSite],
-    ['gps', 'Point locator', 'Walk to a site or bore, metre by metre, and pin the peg', locateHere],
+    ['gps', 'Borewell point locator', 'Scans your land for new points to drill and walks you to them', locateHere],
     ['nav', 'Water flow map', 'Which way underground water moves', flowFrom],
   ]],
   ['Land and rain', [

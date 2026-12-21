@@ -1,41 +1,76 @@
-// Borewell point locator: walk to a site or bore metre by metre. A radar that turns with you shows your sites and
-// bores around you; it zooms in as you close in, and when you stand on the point (within what the GPS can tell) it
-// says so and buzzes. "Hold still to pin" then averages the GPS for 20 s and says where to drive the peg.
-// The target can be any saved site or bore, or the best map points within 150 m of where you stand.
+// Borewell point locator. Scan mode (Tools): scores your land all over (bestspot.js analyse: summer green and the map,
+// streams and tanks, spacing from your bores, dry and salty bores of yours nearby), lets the radar sweep reveal the
+// scores as a colour map, and walks you to the three best new points: beeps quicken as you close in, a chime and a buzz
+// when you are on it, then Mark this point averages the GPS for 20 s and saves the spot as a site.
+// Find-it mode (a saved site or bore): the same radar walks you to that point.
+// The phone does not sense water: the points come from the maps and your bores, for the surveyor to test.
 import { panel, esc, icon, $, $$, toast, vibrate } from './ui.js';
 import { watch, startCompass, keepAwake, captureAveraged, quality, geoErrorText } from './gps.js';
-import { haversine, bearing } from './geo.js';
+import { haversine, bearing, polygonsOf } from './geo.js';
 import { db, uid } from './db.js';
-import { cluesFor } from './clues.js';
+import { levelOf } from './clues.js';
 
 const STEPS = [5, 10, 15, 25, 50, 100, 250, 500, 1000, 2500, 5000];
-const KIND = { candidate: '#c084fc', working: '#4ade80', low: '#facc15', seasonal: '#38bdf8', dry: '#f87171', abandoned: '#9ca3af', drilling: '#fb923c', map: '#60a5fa' };
+const KIND = { candidate: '#c084fc', working: '#4ade80', low: '#facc15', seasonal: '#38bdf8', dry: '#f87171', abandoned: '#9ca3af', drilling: '#fb923c', new: '#fbbf24' };
 const DIR = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 const dirWord = deg => DIR[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
 const mFmt = m => (m < 10 ? `${m.toFixed(1)} m` : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 9950 ? 1 : 0)} km`);
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const SWEEP = 2400; // ms a turn
 
-/** Opens the locator. `target`: {id, label, lat, lon, acc, kind}; without one it picks your nearest site. */
-export async function openLocator({ target = null } = {}) {
+/* ---------- Sounds, made on the phone (no files) ---------- */
+let ac = null;
+const soundOn = () => localStorage.getItem('lw-sound') !== 'off';
+function audio() {
+  try {
+    if (!ac) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; ac = new C(); }
+    if (ac.state === 'suspended') ac.resume();
+    return ac;
+  } catch { return null; }
+}
+function tone(f, at, dur, vol = 0.15, type = 'sine', f2 = null) {
+  const a = soundOn() && audio(); if (!a) return;
+  const t = a.currentTime + at, o = a.createOscillator(), gn = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  gn.gain.setValueAtTime(0.0001, t); gn.gain.exponentialRampToValueAtTime(vol, t + 0.012); gn.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(gn).connect(a.destination); o.start(t); o.stop(t + dur + 0.05);
+}
+const SFX = {
+  beep: f => tone(f, 0, 0.08, 0.13),
+  ping: () => { tone(1480, 0, 0.9, 0.1, 'sine', 1250); tone(2960, 0, 0.25, 0.03); },  // sonar ping: a new point found
+  chime: () => [784, 988, 1175, 1568].forEach((f, i) => tone(f, i * 0.11, 0.55, 0.16, 'triangle')),  // on the point
+  mark: () => { tone(523, 0, 0.16, 0.14, 'square'); tone(784, 0.14, 0.4, 0.14, 'square'); },  // saved
+};
+
+/**
+ * Opens the locator. `scan`: find new points on your land. `target` {id, label, lat, lon, acc, kind}: walk to it.
+ */
+export async function openLocator({ target = null, scan = false } = {}) {
+  audio(); // sound can only start from the tap that opened this
   const B = await import('./bore.js');
-  let mapPts = [];
-  const items = () => [...B.getWells().filter(w => w.status !== 'recharge')
-    .map(w => ({ id: w.id, label: w.code, lat: w.lat, lon: w.lon, acc: w.acc ?? null, kind: w.status })), ...mapPts];
+  let found = [], an = null, field = null, scanState = scan ? 'wait' : 'off', scanDone = 0;
+  const items = () => [...found, ...B.getWells().filter(w => w.status !== 'recharge')
+    .map(w => ({ id: w.id, label: w.code, lat: w.lat, lon: w.lon, acc: w.acc ?? null, kind: w.status }))];
   let cur = target ? { ...target } : null;
 
-  const pn = panel({ title: 'Point locator', onClose: () => end(), body: `<div class="loc">
-      <div class="loc-top"><div class="loc-name" id="lcName">Waiting for GPS…</div><div class="loc-kind" id="lcKind"></div></div>
+  const pn = panel({ title: scan ? 'Borewell point locator' : 'Find it', onClose: () => end(), body: `<div class="loc">
+      <div class="loc-top"><div class="loc-name" id="lcName">Waiting for GPS…</div><div class="loc-kind" id="lcKind"></div><div class="loc-why" id="lcWhy"></div>
+        <button class="loc-snd" data-a="snd" aria-label="Sound"></button></div>
       <div class="loc-stage"><canvas id="lcCv" aria-hidden="true"></canvas></div>
       <div class="loc-read"><div class="loc-dist" id="lcDist">–</div><div class="loc-hint" id="lcHint">&nbsp;</div><div class="loc-gps" id="lcGps">&nbsp;</div></div>
       <div class="loc-pin" id="lcPin" hidden></div>
       <div class="loc-list" id="lcList"></div>
-      <div class="loc-acts"><button class="btn" data-a="best">${icon('target')} Best map points near me</button><button class="btn water" data-a="pin" hidden>${icon('gps')} Hold still to pin</button></div>
+      <div class="loc-acts">${scan ? `<button class="btn" data-a="rescan">${icon('target')} Scan again</button>` : ''}<button class="btn water" data-a="pin" hidden>${icon('gps')} Hold still to pin</button></div>
+      ${scan ? '<p class="loc-note">The phone does not sense water: points come from satellite summer green, maps and your bores. Have your surveyor test the best one.</p>' : ''}
     </div>` });
   pn.el.classList.add('panel-dark');
   const el = pn.body, cv = $('#lcCv', el), g = cv.getContext('2d');
   window.__keepGps = true;
   const release = await keepAwake();
+  const snd = $('[data-a="snd"]', el), sndShow = () => { snd.textContent = soundOn() ? '🔊' : '🔇'; snd.title = soundOn() ? 'Sound on' : 'Sound off'; };
+  sndShow();
+  snd.onclick = () => { localStorage.setItem('lw-sound', soundOn() ? 'off' : 'on'); sndShow(); if (soundOn()) SFX.beep(880); };
 
   // ---- position, smoothed over the last 3 s; heading, smoothed
   const fixes = [];
@@ -47,7 +82,8 @@ export async function openLocator({ target = null } = {}) {
     for (const x of fixes) { const w = 1 / Math.max(1, x.acc) ** 2; sw += w; la += x.lat * w; lo += x.lon * w; }
     me = { lat: la / sw, lon: lo / sw }; acc = f.acc;
     gpsHead = f.speed > 0.8 && f.heading != null ? f.heading : gpsHead;
-    if (!cur) { const near = nearest(); if (near) select(near); }
+    if (scanState === 'wait') runScan();
+    if (!cur && !scan) { const near = nearest(); if (near) select(near); }
     refresh(true);
   }, e => { $('#lcName', el).textContent = geoErrorText(e); });
   const stopCompass = await startCompass(h => {
@@ -55,22 +91,47 @@ export async function openLocator({ target = null } = {}) {
     lastCompass = performance.now();
   });
   const heading = () => (performance.now() - lastCompass < 2500 ? head : gpsHead);
-
   const dist = it => (me ? haversine([me.lat, me.lon], [it.lat, it.lon]) : null);
   const nearest = () => {
-    const all = items().filter(x => x.kind !== 'map'), sites = all.filter(x => x.kind === 'candidate');
+    const all = items(), sites = all.filter(x => x.kind === 'candidate');
     return (sites.length ? sites : all).map(x => ({ x, d: dist(x) })).sort((a, b) => a.d - b.d)[0]?.x || null;
   };
+
+  // ---- scan the land for new points
+  async function runScan() {
+    scanState = 'busy'; found = []; an = null; cur = null; scanDone = 0;
+    $('#lcName', el).textContent = 'Scanning your land…'; $('#lcKind', el).textContent = ''; $('#lcWhy', el).textContent = '';
+    try {
+      const S = await import('./bestspot.js');
+      field = await S.fieldHere({ lat: me.lat, lon: me.lon, how: 'gps' });
+      an = await S.analyse(field.geometry);
+      // when the sweep will pass each cell, so the colour map appears under the beam
+      const now = performance.now(), a0 = (sweepA * 180) / Math.PI, h0 = heading() ?? 0;
+      const passAt = (la, lo) => now + ((((bearing([me.lat, me.lon], [la, lo]) - h0 - 90 - a0) % 360) + 360) % 360) / 360 * SWEEP;
+      for (const p of an.P) p.rev = still() ? now : passAt(p.lat, p.lon);
+      found = an.spots.map((p, i) => ({ id: `new${i}`, label: `P${i + 1}`, lat: p.lat, lon: p.lon, acc: null, kind: 'new', score: Math.round(Math.max(0, Math.min(100, p.s))), why: S.reasons(p, an).slice(0, 2).map(r => r[1]), rev: still() ? now : passAt(p.lat, p.lon), pinged: false }));
+      scanState = 'done'; scanDone = now;
+      if (!found.length) { $('#lcName', el).textContent = 'No point found here'; return; }
+      select(found[0]);
+      lastList = 0; list();
+    } catch (err) {
+      scanState = 'off';
+      $('#lcName', el).textContent = 'Could not scan here'; $('#lcKind', el).textContent = err.message;
+    }
+  }
+  $('[data-a="rescan"]', el)?.addEventListener('click', () => { if (me) runScan(); else scanState = 'wait'; });
+
   function select(it) {
-    cur = it; arrived = false; pinRes = null;
-    $('#lcName', el).textContent = it.label;
-    $('#lcKind', el).textContent = it.kind === 'map' ? `Map point · ${it.score}/100` : (B.STATUS[it.kind] || {}).label || '';
+    cur = it; arrived = false;
+    $('#lcName', el).textContent = it.kind === 'new' ? `New point ${it.label.slice(1)}` : it.label;
+    $('#lcKind', el).innerHTML = it.kind === 'new' ? `<span class="s">${it.score}/100</span>${field ? ` · <span class="s">${esc(field.name)}</span>` : ''}` : esc((B.STATUS[it.kind] || {}).label || '');
+    $('#lcWhy', el).innerHTML = it.kind === 'new' ? it.why.map(t => `<span class="s">${esc(t)}</span>`).join('') : '';
     $('#lcPin', el).hidden = true;
     refresh(true);
   }
 
   // ---- reading under the radar
-  let arrived = false, arrivedAt = 0, lastDom = 0, pinning = null, pinProg = 0, pinRes = null;
+  let arrived = false, arrivedAt = 0, lastDom = 0, pinning = null, pinProg = 0, lastBeep = 0;
   function refresh(force) {
     const now = performance.now();
     if (!force && now - lastDom < 250) return;
@@ -78,7 +139,7 @@ export async function openLocator({ target = null } = {}) {
     if (!me || !cur) { if (!me) $('#lcHint', el).textContent = 'Waiting for GPS…'; list(); return; }
     const d = dist(cur), br = bearing([me.lat, me.lon], [cur.lat, cur.lon]), h = heading();
     const reach = Math.max(2.5, acc * 0.8 + (cur.acc || 0));
-    if (!arrived && d <= reach) { arrived = true; arrivedAt = now; vibrate([80, 60, 80, 60, 160]); }
+    if (!arrived && d <= reach) { arrived = true; arrivedAt = now; vibrate([80, 60, 80, 60, 160]); SFX.chime(); }
     if (arrived && d > reach + 4) arrived = false;
     el.querySelector('.loc').classList.toggle('here', arrived);
     $('#lcDist', el).textContent = mFmt(d);
@@ -89,7 +150,10 @@ export async function openLocator({ target = null } = {}) {
     $('#lcHint', el).textContent = hint;
     const gps = `<span class="s">GPS ±${Math.round(acc)} m</span> · <span class="s">${quality(acc).label}</span>${h == null ? ' · <span class="s">No compass: north is up</span>' : ''}`;
     if ($('#lcGps', el).dataset.v !== gps) { $('#lcGps', el).dataset.v = gps; $('#lcGps', el).innerHTML = gps; }
-    $('[data-a="pin"]', el).hidden = !(d < 25) || !!pinning;
+    const pin = $('[data-a="pin"]', el), isNew = cur.kind === 'new';
+    pin.hidden = !(isNew ? d < 15 : d < 25) || !!pinning;
+    const lbl = isNew ? 'Mark this point' : 'Hold still to pin';
+    if (pin.dataset.l !== lbl) { pin.dataset.l = lbl; pin.innerHTML = `${icon('gps')} ${lbl}`; }
     list();
   }
   let lastList = 0;
@@ -97,139 +161,146 @@ export async function openLocator({ target = null } = {}) {
     const now = performance.now();
     if (now - lastList < 2000 && $('#lcList', el).childElementCount) return;
     lastList = now;
-    const all = items().map(x => ({ x, d: dist(x) })).sort((a, b) => (a.d ?? 0) - (b.d ?? 0)).slice(0, 10);
-    $('#lcList', el).innerHTML = all.map(({ x, d }) => `<button class="loc-chip${cur && x.id === cur.id ? ' on' : ''}" data-t="${esc(x.id)}"><span class="dot" style="background:${KIND[x.kind] || '#e5e7eb'}"></span><b>${esc(x.label)}</b><small>${d != null ? mFmt(d) : ''}</small></button>`).join('');
+    const mine = items().filter(x => x.kind !== 'new').map(x => ({ x, d: dist(x) })).sort((a, b) => (a.d ?? 0) - (b.d ?? 0)).slice(0, 8);
+    const all = [...found.map(x => ({ x, d: dist(x) })), ...mine];
+    $('#lcList', el).innerHTML = all.map(({ x, d }) => `<button class="loc-chip${cur && x.id === cur.id ? ' on' : ''}${x.kind === 'new' ? ' new' : ''}" data-t="${esc(x.id)}"><span class="dot" style="background:${KIND[x.kind] || '#e5e7eb'}"></span><b>${esc(x.label)}</b>${x.kind === 'new' ? `<small>${x.score}/100</small>` : ''}<small>${d != null ? mFmt(d) : ''}</small></button>`).join('');
     $$('[data-t]', el).forEach(b => { b.onclick = () => { const it = items().find(x => x.id === b.dataset.t); if (it) { select(it); lastList = 0; list(); } }; });
   }
 
-  // ---- best map points within 150 m
-  $('[data-a="best"]', el).onclick = async ev => {
-    if (!me) { toast('Waiting for GPS…'); return; }
-    const btn = ev.currentTarget; btn.disabled = true;
-    try {
-      const R = 150, dy = R / 110574, dx = R / (111320 * Math.cos((me.lat * Math.PI) / 180));
-      const c = await cluesFor(me.lat - dy, me.lon - dx, me.lat + dy, me.lon + dx), pts = [];
-      for (let y = -R; y <= R; y += 15) for (let x = -R; x <= R; x += 15) {
-        if (Math.hypot(x, y) > R) continue;
-        const la = me.lat + y / 110574, lo = me.lon + x / (111320 * Math.cos((me.lat * Math.PI) / 180)), o = c.at(la, lo);
-        if (o?.score != null) pts.push({ lat: la, lon: lo, score: o.score });
-      }
-      pts.sort((a, b) => b.score - a.score);
-      const top = [];
-      for (const p of pts) { if (top.length === 3) break; if (top.every(q => haversine([q.lat, q.lon], [p.lat, p.lon]) >= 40)) top.push(p); }
-      mapPts = top.map((p, i) => ({ id: `map${i}`, label: `Map ${i + 1}`, lat: p.lat, lon: p.lon, acc: null, kind: 'map', score: p.score }));
-      if (!mapPts.length) { toast('No map score here'); return; }
-      toast(`Best map points within 150 m: ${mapPts.map(p => `${p.score}/100`).join(', ')}`, 4500);
-      lastList = 0; select(mapPts[0]);
-    } catch (err) { toast(`Could not read the map: ${err.message}`, 4500); } finally { btn.disabled = false; }
-  };
-
-  // ---- hold still to pin: where exactly to drive the peg
+  // ---- hold still: say where the peg goes; for a new point, save it as a site
   $('[data-a="pin"]', el).onclick = () => {
-    const box = $('#lcPin', el);
+    const box = $('#lcPin', el), it = cur;
     box.hidden = false; box.innerHTML = '<p>Hold the phone still at chest height…</p><button class="btn small" data-a="pstop">Stop</button>';
     pinning = captureAveraged({ seconds: 20, maxAcc: 25, onUpdate: s => { pinProg = Math.min(1, s.elapsed / s.seconds); } });
     $('[data-a="pstop"]', box).onclick = () => pinning?.stop(true);
     refresh(true);
-    pinning.done.then(r => {
-      const off = haversine([r.lat, r.lon], [cur.lat, cur.lon]), br = bearing([r.lat, r.lon], [cur.lat, cur.lon]);
-      pinRes = r;
-      const right = off <= Math.max(1, r.acc * 0.5);
-      if (right) vibrate([60, 40, 60]);
-      box.innerHTML = `<p class="loc-peg"><b>${right ? 'Peg right where you stand.' : `Peg ${mFmt(off)} ${dirWord(br)} of where you stand.`}</b></p>
-        <p class="small">GPS ±${r.acc.toFixed(1)} m, from ${r.n} readings.</p>
-        ${cur.kind === 'map' ? `<button class="btn small water" data-a="psave">${icon('site')} Save this point as a site</button>` : ''}`;
-      $('[data-a="psave"]', box)?.addEventListener('click', async () => {
-        const rec = { id: uid(), code: B.nextCode('SITE'), name: `Map point, ${cur.score}/100`, owner: 'mine', status: 'candidate', lat: cur.lat, lon: cur.lon, acc: null, method: 'map', createdAt: Date.now(), updatedAt: Date.now() };
+    pinning.done.then(async r => {
+      if (it.kind === 'new') {
+        const rec = { id: uid(), code: B.nextCode('SITE'), name: `New point ${it.label.slice(1)}, ${it.score}/100`, owner: 'mine', status: 'candidate', lat: r.lat, lon: r.lon, acc: r.acc, method: 'gps', n: r.n, rms: r.rms, samples: r.samples,
+          notes: `Found by the point locator, ${it.score} out of 100:\n${it.why.join('\n')}`, createdAt: Date.now(), updatedAt: Date.now() };
         await db.put('wells', rec); await B.reload();
-        mapPts = mapPts.filter(p => p.id !== cur.id);
-        toast(`${rec.code} saved`); select({ id: rec.id, label: rec.code, lat: rec.lat, lon: rec.lon, acc: null, kind: 'candidate' }); lastList = 0;
-      });
+        SFX.mark(); vibrate([40, 40, 120]);
+        found = found.filter(x => x.id !== it.id);
+        box.innerHTML = `<p class="loc-peg"><b>Saved as ${esc(rec.code)}.</b></p><p class="small">Where you stand, GPS ±${r.acc.toFixed(1)} m. Drive a peg here.</p>`;
+        const next = found[0];
+        if (next) setTimeout(() => { if (alive && cur === it) select(next); }, 2500);
+        else cur = { id: rec.id, label: rec.code, lat: rec.lat, lon: rec.lon, acc: rec.acc, kind: 'candidate' };
+        lastList = 0;
+        return;
+      }
+      const off = haversine([r.lat, r.lon], [it.lat, it.lon]), br = bearing([r.lat, r.lon], [it.lat, it.lon]);
+      const right = off <= Math.max(1, r.acc * 0.5);
+      if (right) { vibrate([60, 40, 60]); SFX.mark(); }
+      box.innerHTML = `<p class="loc-peg"><b>${right ? 'Peg right where you stand.' : `Peg ${mFmt(off)} ${dirWord(br)} of where you stand.`}</b></p>
+        <p class="small">GPS ±${r.acc.toFixed(1)} m, from ${r.n} readings.</p>`;
     }, err => { if (err.message !== 'cancelled') box.innerHTML = `<p class="note warn">${esc(err.message)}</p>`; })
       .finally(() => { pinning = null; pinProg = 0; refresh(true); });
   };
 
   // ---- the radar
-  let range = 50, raf = 0, alive = true;
-  const t0 = performance.now();
+  let range = 50, raf = 0, alive = true, sweepA = 0, lastT = performance.now();
+  const t0 = lastT;
   function frame(now) {
     if (!alive) return;
     raf = requestAnimationFrame(frame);
     if (document.hidden) return;
     const S = cv.clientWidth, dpr = Math.min(2, devicePixelRatio || 1);
+    if (!S) return;
     if (cv.width !== Math.round(S * dpr)) { cv.width = Math.round(S * dpr); cv.height = Math.round(S * dpr); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const cx = S / 2, cy = S / 2, R = S / 2 - 6, t = now - t0, calm = still();
-    const d = me && cur ? dist(cur) : null, h = heading() ?? 0, hasH = heading() != null;
-    const want = STEPS.find(s => s >= Math.max((d ?? 40) * 1.25, (acc ?? 5) * 1.6, 5)) || 5000;
+    const d = me && cur ? dist(cur) : null, hd = heading(), hasH = hd != null, h = hd ?? 0;
+    const wantFor = scanState === 'busy' || (scan && !cur) ? (an?.R ? an.R * 1.3 : 100) : (d ?? 40) * 1.25;
+    const want = STEPS.find(s => s >= Math.max(wantFor, (acc ?? 5) * 1.6, 5)) || 5000;
     range += (want - range) * (calm ? 1 : 0.06);
     const k = R / range;
     g.clearRect(0, 0, S, S);
-    // ground
     const bg = g.createRadialGradient(cx, cy, 0, cx, cy, R);
     bg.addColorStop(0, arrived ? '#064e3b' : '#0b3550'); bg.addColorStop(1, arrived ? '#022c22' : '#04182a');
     g.fillStyle = bg; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill();
+    g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip();
+    // where a place falls on the radar: straight ahead is up
+    const kx = me ? 111320 * Math.cos((me.lat * Math.PI) / 180) : 0, hr = (hasH ? h : 0) * (Math.PI / 180), ch = Math.cos(hr), sh = Math.sin(hr);
+    const xy = (la, lo) => { const e = (lo - me.lon) * kx, n = (la - me.lat) * 110574; return [cx + (e * ch - n * sh) * k, cy - (e * sh + n * ch) * k]; };
+    // the colour map of the scan, appearing under the beam
+    if (me && an) {
+      const rr = Math.max(2, an.step * k * 0.62);
+      for (const p of an.P) {
+        if (p.s == null || now < p.rev) continue;
+        const [x, y] = xy(p.lat, p.lon); if (x < -rr || y < -rr || x > S + rr || y > S + rr) continue;
+        g.globalAlpha = Math.min(1, (now - p.rev) / 500) * 0.5; g.fillStyle = levelOf(Math.max(0, p.s)).color;
+        g.beginPath(); g.arc(x, y, rr, 0, 7); g.fill();
+      }
+      g.globalAlpha = 1;
+      // the field's boundary
+      g.strokeStyle = 'rgba(103,232,249,.75)'; g.lineWidth = 1.5; g.setLineDash([5, 4]);
+      for (const rings of polygonsOf(an.geometry)) for (const ring of rings) { g.beginPath(); ring.forEach((c, i) => { const [x, y] = xy(c[1], c[0]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); }
+      g.setLineDash([]);
+    }
     // rings and their distances
-    g.strokeStyle = 'rgba(125,211,252,.22)'; g.lineWidth = 1; g.fillStyle = 'rgba(186,230,253,.7)'; g.font = '11px system-ui, sans-serif'; g.textAlign = 'left';
+    g.strokeStyle = 'rgba(125,211,252,.22)'; g.lineWidth = 1; g.fillStyle = 'rgba(186,230,253,.75)'; g.font = '11px system-ui, sans-serif'; g.textAlign = 'left';
     for (let i = 1; i <= 4; i++) { g.beginPath(); g.arc(cx, cy, (R * i) / 4, 0, 7); g.stroke(); if (i < 4) g.fillText(mFmt((range * i) / 4), cx + 4, cy - (R * i) / 4 + 13); }
     g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.moveTo(cx, cy - R); g.lineTo(cx, cy + R); g.stroke();
-    // north
-    const nA = (-h * Math.PI) / 180;
+    const nA = -hr;
     g.fillStyle = '#fca5a5'; g.font = 'bold 13px system-ui, sans-serif'; g.textAlign = 'center';
     g.fillText('N', cx + (R - 14) * Math.sin(nA), cy - (R - 14) * Math.cos(nA) + 5);
-    // the sweep
-    const a = calm ? -Math.PI / 2 : ((t / 2400) * Math.PI * 2) % (Math.PI * 2);
+    // the sweep: faster while scanning
+    const spin = scanState === 'busy' ? 2.2 : 1;
+    sweepA = (sweepA + (Math.min(100, now - lastT) * spin * Math.PI * 2) / SWEEP) % (Math.PI * 2); lastT = now;
+    const a = calm ? -Math.PI / 2 : sweepA;
     if (!calm) {
       if (g.createConicGradient) {
-        const cg = g.createConicGradient(a - 1.3, cx, cy);
-        cg.addColorStop(0, 'rgba(34,211,238,0)'); cg.addColorStop(1.3 / (2 * Math.PI), arrived ? 'rgba(74,222,128,.38)' : 'rgba(34,211,238,.32)'); cg.addColorStop(1.3 / (2 * Math.PI) + 0.001, 'rgba(34,211,238,0)');
+        const cg = g.createConicGradient(a - 1.3, cx, cy), col = arrived ? '74,222,128' : '34,211,238';
+        cg.addColorStop(0, `rgba(${col},0)`); cg.addColorStop(1.3 / (2 * Math.PI), `rgba(${col},${scanState === 'busy' ? 0.45 : 0.3})`); cg.addColorStop(1.3 / (2 * Math.PI) + 0.001, `rgba(${col},0)`);
         g.fillStyle = cg; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, 0, 7); g.fill();
       }
       g.strokeStyle = arrived ? 'rgba(134,239,172,.8)' : 'rgba(103,232,249,.75)'; g.lineWidth = 1.5;
       g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + R * Math.cos(a), cy + R * Math.sin(a)); g.stroke();
     }
-    // where a point falls on the radar
-    const spot = it => {
-      const dd = dist(it), b = (bearing([me.lat, me.lon], [it.lat, it.lon]) - (hasH ? h : 0)) * (Math.PI / 180), rr = Math.min(dd * k, R - 4);
-      return { x: cx + rr * Math.sin(b), y: cy - rr * Math.cos(b), out: dd * k > R - 4, dd };
-    };
     if (me) {
-      // GPS uncertainty around you
       g.fillStyle = 'rgba(56,189,248,.13)'; g.strokeStyle = 'rgba(56,189,248,.35)';
       g.beginPath(); g.arc(cx, cy, Math.min(R, (acc || 0) * k), 0, 7); g.fill(); g.stroke();
-      // blips light up as the sweep passes them
+      // your sites and bores light up as the sweep passes
       for (const it of items()) {
-        if (cur && it.id === cur.id) continue;
-        const p = spot(it); if (p.out) continue;
-        const since = (((a - Math.atan2(p.y - cy, p.x - cx)) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        if (it.kind === 'new' || (cur && it.id === cur.id)) continue;
+        const [x, y] = xy(it.lat, it.lon); if (Math.hypot(x - cx, y - cy) > R - 4) continue;
+        const since = (((a - Math.atan2(y - cy, x - cx)) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
         const glow = calm ? 0.8 : Math.max(0.25, 1 - since / (2 * Math.PI * 0.8));
-        g.globalAlpha = glow; g.fillStyle = KIND[it.kind] || '#e5e7eb';
-        g.shadowColor = g.fillStyle; g.shadowBlur = 10 * glow;
-        g.beginPath(); g.arc(p.x, p.y, 4.5, 0, 7); g.fill(); g.shadowBlur = 0;
-        g.font = '10px system-ui, sans-serif'; g.textAlign = 'left'; g.fillStyle = 'rgba(226,232,240,.85)'; g.fillText(it.label, p.x + 7, p.y + 3.5);
+        g.globalAlpha = glow; g.fillStyle = KIND[it.kind] || '#e5e7eb'; g.shadowColor = g.fillStyle; g.shadowBlur = 10 * glow;
+        g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fill(); g.shadowBlur = 0;
+        g.font = '10px system-ui, sans-serif'; g.textAlign = 'left'; g.fillStyle = 'rgba(226,232,240,.85)'; g.fillText(it.label, x + 7, y + 3.5);
         g.globalAlpha = 1;
       }
-      // the target: a path to it that flows toward it, and a pulsing ring
-      if (cur) {
-        const p = spot(cur), pulse = calm ? 0.5 : (Math.sin(t / 260) + 1) / 2;
+      // new points pop up with a ping when the beam first finds them
+      for (const it of found) {
+        if (now < it.rev) continue;
+        if (cur && it.id === cur.id) continue;
+        const [x, y] = xy(it.lat, it.lon), pop = Math.min(1, (now - it.rev) / 350), r0 = 7 * (pop < 1 ? 1 + 0.6 * Math.sin(pop * Math.PI) : 1);
+        g.fillStyle = '#fbbf24'; g.globalAlpha = 0.85; g.beginPath(); g.arc(x, y, r0, 0, 7); g.fill(); g.globalAlpha = 1;
+        g.fillStyle = '#1f2937'; g.font = 'bold 9px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(it.label.slice(1), x, y + 3);
+      }
+      // the target
+      if (cur && (cur.kind !== 'new' || now >= cur.rev)) {
+        const [x0, y0] = xy(cur.lat, cur.lon), dd = Math.hypot(x0 - cx, y0 - cy), out = dd > R - 6, f = out ? (R - 6) / dd : 1;
+        const x = cx + (x0 - cx) * f, y = cy + (y0 - cy) * f, pulse = calm ? 0.5 : (Math.sin(t / 260) + 1) / 2;
         g.setLineDash([6, 6]); g.lineDashOffset = calm ? 0 : -t / 40; g.strokeStyle = 'rgba(251,191,36,.7)'; g.lineWidth = 2;
-        g.beginPath(); g.moveTo(cx, cy); g.lineTo(p.x, p.y); g.stroke(); g.setLineDash([]);
+        g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); g.setLineDash([]);
         g.strokeStyle = `rgba(251,191,36,${0.35 + 0.5 * pulse})`; g.lineWidth = 2;
-        g.beginPath(); g.arc(p.x, p.y, 9 + 7 * pulse, 0, 7); g.stroke();
-        if (cur.acc) { g.fillStyle = 'rgba(251,191,36,.12)'; g.beginPath(); g.arc(p.x, p.y, Math.max(3, cur.acc * k), 0, 7); g.fill(); }
+        g.beginPath(); g.arc(x, y, 10 + 7 * pulse, 0, 7); g.stroke();
+        if (cur.acc) { g.fillStyle = 'rgba(251,191,36,.12)'; g.beginPath(); g.arc(x, y, Math.max(3, cur.acc * k), 0, 7); g.fill(); }
         g.fillStyle = '#fbbf24'; g.shadowColor = '#fbbf24'; g.shadowBlur = 14;
-        g.beginPath(); g.arc(p.x, p.y, 6, 0, 7); g.fill(); g.shadowBlur = 0;
-        if (p.out) { const ang = Math.atan2(p.y - cy, p.x - cx); g.save(); g.translate(p.x, p.y); g.rotate(ang); g.fillStyle = '#fbbf24'; g.beginPath(); g.moveTo(10, 0); g.lineTo(-4, -7); g.lineTo(-4, 7); g.fill(); g.restore(); }
+        g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill(); g.shadowBlur = 0;
+        if (cur.kind === 'new') { g.fillStyle = '#1f2937'; g.font = 'bold 9px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(cur.label.slice(1), x, y + 3); }
+        if (out) { const ang = Math.atan2(y - cy, x - cx); g.save(); g.translate(x, y); g.rotate(ang); g.fillStyle = '#fbbf24'; g.beginPath(); g.moveTo(12, 0); g.lineTo(2, -7); g.lineTo(2, 7); g.fill(); g.restore(); }
       }
     }
+    g.restore();
     // you, in the middle
     const hp = calm ? 0.5 : (Math.sin(t / 400) + 1) / 2;
     g.fillStyle = `rgba(255,255,255,${0.1 + 0.12 * hp})`; g.beginPath(); g.arc(cx, cy, 14 + 4 * hp, 0, 7); g.fill();
-    g.save(); g.translate(cx, cy); if (!hasH) g.rotate(0);
     g.fillStyle = '#fff'; g.beginPath();
-    if (hasH) { g.moveTo(0, -11); g.lineTo(8, 8); g.lineTo(0, 4); g.lineTo(-8, 8); g.closePath(); } else g.arc(0, 0, 6, 0, 7);
-    g.fill(); g.restore();
-    // on the point: rings of green going out
+    if (hasH) { g.moveTo(cx, cy - 11); g.lineTo(cx + 8, cy + 8); g.lineTo(cx, cy + 4); g.lineTo(cx - 8, cy + 8); g.closePath(); } else g.arc(cx, cy, 6, 0, 7);
+    g.fill();
     if (arrived && !calm) {
       for (let i = 0; i < 3; i++) {
         const q = (((now - arrivedAt) / 1600 + i / 3) % 1);
@@ -237,7 +308,6 @@ export async function openLocator({ target = null } = {}) {
         g.beginPath(); g.arc(cx, cy, 16 + q * (R - 16), 0, 7); g.stroke();
       }
     }
-    // pinning: a ring that fills over 20 s
     if (pinning) {
       g.strokeStyle = 'rgba(255,255,255,.18)'; g.lineWidth = 5; g.beginPath(); g.arc(cx, cy, 26, 0, 7); g.stroke();
       g.strokeStyle = '#fbbf24'; g.lineCap = 'round'; g.beginPath(); g.arc(cx, cy, 26, -Math.PI / 2, -Math.PI / 2 + pinProg * Math.PI * 2); g.stroke(); g.lineCap = 'butt';
@@ -245,14 +315,21 @@ export async function openLocator({ target = null } = {}) {
     refresh(false);
   }
   raf = requestAnimationFrame(frame);
+  // closer and closer: quicker, higher beeps, like a parking sensor (on a timer, so they keep time when drawing stalls)
+  const beeper = setInterval(() => {
+    for (const it of found) if (!it.pinged && performance.now() >= it.rev) { it.pinged = true; SFX.ping(); vibrate(25); } // the beam found it
+    if (!me || !cur || arrived || pinning || (cur.kind === 'new' && performance.now() < cur.rev)) return;
+    const d = dist(cur), now = performance.now();
+    if (d < 60 && now - lastBeep > Math.max(130, Math.min(1500, d * 25))) { lastBeep = now; SFX.beep(700 + (60 - d) * 9); }
+  }, 60);
   if (cur) select(cur);
 
   function end() {
     if (!alive) return; alive = false;
-    cancelAnimationFrame(raf); stopWatch(); stopCompass(); release(); pinning?.stop(false); window.__keepGps = false;
+    cancelAnimationFrame(raf); clearInterval(beeper); stopWatch(); stopCompass(); release(); pinning?.stop(false); window.__keepGps = false;
   }
   return pn;
 }
 
-/** Tools: the locator, aimed at your nearest site. */
-export const locateHere = () => openLocator();
+/** Tools: scan your land for new borewell points. */
+export const locateHere = () => openLocator({ scan: true });
