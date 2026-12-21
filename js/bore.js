@@ -468,7 +468,7 @@ export async function compareSites(points, title = 'Compare sites') {
     ...p, own: await ownFacts(p.lat, p.lon, p.id), crack: await crackAt(p.lat, p.lon).catch(() => null),
     clue: within(15000, clueTile(...tileOf(p.lat, p.lon))).then(t => t.at(p.lat, p.lon)).catch(() => null),
   })));
-  openSitesCompare(list, { title, onOpen: s => reportAt(s.lat, s.lon, `Water report · ${s.label}`, s.id) });
+  openSitesCompare(list, { title, onOpen: s => reportAt(s.lat, s.lon, `Water report · ${s.label}`, s.id), onBore: id => { const w = wells.find(x => x.id === id); if (w) openForm({ ...w }); } });
 }
 /** This point beside your sites and bores within 1 km (up to 5 in all). Nothing is asked. */
 async function compareNear(lat, lon, firstId, closeFirst = () => {}) {

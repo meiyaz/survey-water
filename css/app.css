@@ -92,7 +92,19 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 #sheet[data-state="half"] .sheet-body { padding-bottom: calc((100dvh - var(--tabbar-h) - 70px) * .48 + 16px); }
 
 .fabs { position: absolute; right: 12px; top: -184px; display: flex; flex-direction: column; gap: 10px; transition: opacity .2s; }
-#sheet[data-state="full"] .fabs, #sheet[data-state="half"] .fabs { opacity: 0; pointer-events: none; }
+#sheet[data-state="full"] .fabs, #sheet[data-state="half"] .fabs, #sheet[data-state="full"] .finder, #sheet[data-state="half"] .finder { opacity: 0; pointer-events: none; }
+/* The point finder, always one tap away on the map */
+.finder { position: absolute; left: 12px; top: -64px; height: 52px; padding: 0 18px 0 8px; border-radius: 26px; border: 0; display: flex; align-items: center; gap: 10px;
+  background: #04182a; color: #fde68a; font-weight: 700; font-size: 15px; box-shadow: 0 0 0 1px #12405f, var(--shadow); transition: opacity .2s; }
+.finder-r { width: 36px; height: 36px; border-radius: 50%; position: relative; overflow: hidden;
+  background: radial-gradient(circle, #fbbf24 0 3px, transparent 4px), repeating-radial-gradient(circle, transparent 0 6px, rgba(125,211,252,.35) 6px 7px), #0b3550; }
+.finder-r::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, rgba(34,211,238,0) 0 75%, rgba(34,211,238,.6) 100%); animation: finder-spin 2.4s linear infinite; }
+@keyframes finder-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .finder-r::after { animation: none; } }
+.home-find { width: 100%; justify-content: center; background: #04182a; color: #fde68a; border-color: #12405f; font-weight: 700; }
+.cmp-area { background: var(--soft, #f1f5f9); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.cmp-area p { margin: 4px 0; }
+.cmp-area-v { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: #475569; }
 .fab {
   width: 52px; height: 52px; border-radius: 26px; border: 0; background: var(--bg); color: var(--text);
   box-shadow: var(--shadow);

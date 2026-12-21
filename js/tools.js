@@ -24,11 +24,11 @@ const tools = () => [
     ['bolt', 'Pipe, cable & solar', 'Right sizes for this bore and motor', sizingFrom],
   ]],
   ['Find the place', [
+    ['target', 'Borewell point locator', 'Scans your land for new points to drill and walks you to them', locateHere],
     ['doc', 'Water report', 'Where water comes in and stands, drill depth, yield, salt', reportHere],
     ['chart', 'Compare sites', 'Your sites and bores side by side', compareHere],
     ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', analyseHere],
     ['target', 'Check one site', 'Rates a single point for a new bore', checkSite],
-    ['gps', 'Borewell point locator', 'Scans your land for new points to drill and walks you to them', locateHere],
     ['nav', 'Water flow map', 'Which way underground water moves', flowFrom],
   ]],
   ['Land and rain', [

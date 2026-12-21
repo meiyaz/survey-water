@@ -65,7 +65,7 @@ export async function reportAt(lat, lon, { own = [], crack = null } = {}) {
   const { b: all, q } = await logsNear(lat, lon);
   const tb = all.filter(x => x.drill || x.z.length || x.lps != null).slice(0, MAX_B).map(x => ({ ...x, w: nearW(x.km) }));
   const mine = own.filter(r => r.dist <= OWN_M && (r.depth || r.strikes?.length)).map(r => ({ code: r.code, m: r.dist, w: ownW(r.dist), depth: r.depth || Math.max(...r.strikes.map(s => s.d)), z: (r.strikes || []).map(s => s.d), lph: r.lph, dry: r.dry }));
-  const ownY = own.filter(r => r.dist <= OWN_M && (r.lph != null || r.dry)).map(r => ({ w: ownW(r.dist), lph: r.lph, dry: r.dry }));
+  const ownY = own.filter(r => r.dist <= OWN_M && (r.lph != null || r.dry || ['working', 'seasonal'].includes(r.status))).map(r => ({ w: ownW(r.dist), lph: r.lph ?? null, dry: r.dry }));
   // Your bore at this very spot (within 15 m): what it struck is measured, not estimated
   const here = own.filter(r => r.dist <= 15).sort((a, b) => a.dist - b.dist)[0] || null;
 
@@ -111,7 +111,7 @@ export async function reportAt(lat, lon, { own = [], crack = null } = {}) {
   // Yield: test bores (litres a second) and your bores (litres an hour)
   const ys = [...tb.filter(x => x.lps != null).map(x => [x.lps * 3600, x.w]), ...ownY.filter(x => x.lph != null).map(x => [x.lph, x.w])];
   const lph = ys.length ? { lo: wMed(ys, 0.25), mid: wMed(ys), hi: wMed(ys, 0.75), n: ys.length } : null;
-  const dryList = [...tb.filter(x => x.lps != null).map(x => x.lps < 0.15), ...ownY.map(x => x.dry || x.lph < 500)];
+  const dryList = [...tb.filter(x => x.lps != null).map(x => x.lps < 0.15), ...ownY.map(x => x.dry || (x.lph != null && x.lph < 500))];
   const dry = dryList.length ? { k: dryList.filter(Boolean).length, n: dryList.length } : null;
 
   // Salt: the nearest quality stations within 25 km and the test bores' own samples
@@ -250,7 +250,7 @@ export async function openReport(lat, lon, { title = 'Water report', own = [], c
  * Rows where one site is clearly better are marked. Government test bores are kilometres apart, so for sites close
  * together their rows come out the same; then the map score, crack lines and your own bores tell the sites apart.
  */
-export async function openSitesCompare(sites, { title = 'Compare sites', onOpen } = {}) {
+export async function openSitesCompare(sites, { title = 'Compare sites', onOpen, onBore } = {}) {
   const pn = panel({ title, body: '<div class="loading"><span class="spinner"></span> Working out each site…</div>' });
   const rs = await Promise.all(sites.map(async s => {
     const [r, clue] = await Promise.all([reportAt(s.lat, s.lon, { own: s.own, crack: s.crack }).catch(() => null), Promise.resolve(s.clue).catch(() => null)]);
@@ -270,8 +270,20 @@ export async function openSitesCompare(sites, { title = 'Compare sites', onOpen 
     const one = !anyRec && nums.length === n && (new Set(nums.map(x => fmt(x))).size === 1 || (gap > 0 && hi - lo <= gap));
     const span = fmt(lo) === fmt(hi) ? fmt(lo) : `<span class="s">${fmt(lo)}</span> – <span class="s">${fmt(hi)}</span>`;
     const cell = x => (x == null ? '<td class="muted">–</td>' : `<td class="${[good(x.v) && 'best', x.rec && 'rec'].filter(Boolean).join(' ')}">${x.txt ?? fmt(x.v)}${x.rec ? ' <span class="ico">✓</span>' : ''}</td>`);
-    return { cells: one ? [`<td class="same" colspan="${n}">${span}</td>`] : o.map(cell), same: one, any: nums.length > 0, rec: anyRec };
+    return { cells: one ? [`<td class="same" colspan="${n}">${span}</td>`] : o.map(cell), same: one, any: nums.length > 0, rec: anyRec, txt: span };
   };
+  // Your bores at and around each site: what they did is the one thing here measured at the spot
+  const BST = { working: 'Working', low: 'Low yield', seasonal: 'Seasonal', dry: 'Dry', abandoned: 'Abandoned' };
+  const tasteOf = r => (r.tds ? `TDS ${Math.round(r.tds)}` : r.taste ? esc(r.taste) : '');
+  const boreTxt = (r, d) => [BST[r.status] ? `<span class="s">${BST[r.status]}</span>` : '', tasteOf(r) && `<span class="s">${tasteOf(r)}</span>`, d ? `<span class="s">${Math.round(r.dist)} m</span>` : ''].filter(Boolean).join(' · ');
+  const boreRow = (pick, near) => {
+    const t = rs.map(x => { const r = pick(x); return r ? boreTxt(r, near) : null; });
+    if (!t.some(Boolean)) return null;
+    return { any: true, cells: t.map(s => (s ? `<td class="rec">${s}</td>` : '<td class="muted">–</td>')) };
+  };
+  const ownOf = x => (x.s.own || []).filter(r => BST[r.status]);
+  const atSite = boreRow(x => ownOf(x).find(r => r.dist <= 15), false);
+  const around = boreRow(x => ownOf(x).filter(r => r.dist > 15 && r.dist <= 100).sort((a, b) => a.dist - b.dist)[0], true);
   const acres = ha => { const a = ha * 2.471; return `${a < 250 ? Math.round(a) : Math.round(a / 10) * 10} acres`; };
   // What the ground itself says at each spot: these change over tens of metres. Tested on 3,195 government test bores in hard
   // rock (pairs of bores within 6 km): ground height, lowness, land draining in and crack-line distance did not tell
@@ -286,8 +298,9 @@ export async function openSitesCompare(sites, { title = 'Compare sites', onOpen 
     ['Crack line', val(x => (x.clue?.crack && x.clue.crack.d < 1000 ? x.clue.crack.d : null), v => `${Math.round(v / 10) * 10} m`, null, 40)],
     ['Crack crossing', val(x => (x.clue?.cross && x.clue.cross.d < 1000 ? x.clue.cross.d : null), v => `${Math.round(v / 10) * 10} m`, null, 40)],
     ['Your crack', val(x => x.s.crack?.d, ftm)],
-    ['Nearest bore', val(x => x.near?.dist, v => `${Math.round(v)} m`)],
-  ].filter(([, v]) => v.any);
+    ['Bore here', atSite],
+    ['Bore nearby', around || val(x => x.near?.dist, v => `${Math.round(v)} m`)],
+  ].filter(([, v]) => v?.any);
   // From government bores kilometres away: for sites close together these come out the same
   // A site that is one of your bores shows what it struck, gave and tastes like (✓); the rest from govt bores
   const hz = (x, k) => (x.r?.here?.z.length ? (x.r.here.z[k] != null ? { v: x.r.here.z[k], rec: true } : null) : x.r?.sources[k]?.d);
@@ -298,12 +311,20 @@ export async function openSitesCompare(sites, { title = 'Compare sites', onOpen 
     ['Drill to', val(x => (x.r?.here?.depth ? { v: x.r.here.depth, rec: true } : x.r?.drill), ftm)],
     ['Water', val(x => (x.r?.here?.dry ? { v: 0, rec: true, txt: 'Dry' } : x.r?.here?.lph != null ? { v: x.r.here.lph, rec: true } : x.r?.lph?.mid), v => `${lphTxt(v)} L/h`, 'hi', 500)],
     ['Dry bores', val(x => (x.r?.dry ? x.r.dry.k / x.r.dry.n : null), v => `${Math.round(v * 100)}%`, 'lo', 0.1)],
-    ['Salt', val(x => (x.r?.here?.ec != null ? { v: x.r.here.ec, rec: true, txt: x.r.here.taste ? esc(x.r.here.taste) : `${saltOf(x.r.here.ec)[1]} ${Math.round(x.r.here.ec)}` } : x.r?.split ? { v: x.r.ec, txt: 'Sweet or salty' } : x.r?.ec), v => `${saltOf(v)[1]} ${Math.round(v)}`, 'lo', 150)],
+    ['Salt', val(x => {
+      if (x.r?.here?.ec != null) return { v: x.r.here.ec, rec: true, txt: x.r.here.taste ? esc(x.r.here.taste) : `${saltOf(x.r.here.ec)[1]} ${Math.round(x.r.here.ec)}` };
+      if (x.r?.split) return { v: x.r.ec, txt: 'Sweet or salty' };
+      // only a bore of yours some way off says: water zones change over tens of metres, so it is a guess
+      const nb = (x.s.own || []).filter(r => r.dist > 15 && r.dist <= 300 && (r.tds || r.taste)).sort((a, b) => a.dist - b.dist)[0];
+      return nb && x.r?.ec != null ? { v: x.r.ec, txt: `<span class="s">${saltOf(x.r.ec)[1]}?</span> <span class="s">${esc(nb.code)} ${Math.round(nb.dist)} m</span>` } : x.r?.ec;
+    }, v => `${saltOf(v)[1]} ${Math.round(v)}`, 'lo', 150)],
     ['Summer level', val(x => x.r?.summer, ftm, 'lo', 3)],
   ].filter(([, v]) => v.any);
   const allSame = area.length && area.every(([, v]) => v.same), anyRec = area.some(([, v]) => v.rec);
-  // Your bores among the sites with nothing recorded yet that would show here
-  const bare = rs.filter(x => x.s.id && x.r?.here && !x.r.here.z.length && !x.r.here.depth && x.r.here.ec == null).map(x => x.s.label);
+  // Your bores at or within 100 m of the sites with nothing recorded yet that would tell the sites apart
+  const bareM = new Map();
+  for (const x of rs) for (const r of ownOf(x)) if (r.dist <= 100 && !r.depth && !r.strikes?.length && !r.tds && !r.taste) bareM.set(r.id, r.code || r.name);
+  const bare = [...bareM];
   const ranked = rs.map((x, i) => ({ i, sc: x.clue?.score ?? null })).filter(x => x.sc != null).sort((a, b) => b.sc - a.sc);
   // The sites within 3 points of the best, and why they lead: the part of the map score where they are most ahead of the rest
   const WHY = { green: 'greener in summer', crack: 'nearer a crack line', land: 'lower ground, more land drains to it', form: 'rock weathered deeper' };
@@ -316,16 +337,18 @@ export async function openSitesCompare(sites, { title = 'Compare sites', onOpen 
       : `<p class="pc-line">Best on the map: <b>${esc(topI.map(i => rs[i].s.label).join(', '))}</b> (${WHY[part[0]]}).</p>`;
   }
   const rowsHtml = list => list.map(([k, v]) => `<tr><th>${k}</th>${v.cells.join('')}</tr>`).join('');
-  const noOwn = !rs.some(x => x.s.crack || x.near);
   pn.body.innerHTML = `<div class="cmp-wrap"><table class="gw-table cmp-rep"><thead><tr><th></th>${rs.map((x, i) => `<th><button class="linkish" data-open="${i}">${esc(x.s.label)}</button></th>`).join('')}</tr></thead>
     <tbody>${rowsHtml(spot)}
-    ${area.length ? `<tr class="grp"><th colspan="${n + 1}">${allSame ? 'Same at all sites (govt bores, km away)' : anyRec ? '✓ = your bore\'s record. The rest from govt bores.' : 'From govt bores, km away'}</th></tr>${rowsHtml(area)}` : ''}</tbody></table></div>
-    ${allSame && !rs.some(x => x.s.crack) ? '' : `<div class="gw-profile">${compareSvg(rs)}</div>`}
+    ${area.length && !allSame ? `<tr class="grp"><th colspan="${n + 1}">${anyRec ? '✓ = your bore\'s record. The rest from govt bores.' : 'From govt bores, km away'}</th></tr>${rowsHtml(area)}` : ''}</tbody></table></div>
     ${verdict}
-    ${bare.length ? `<p class="note">${esc(bare.join(', '))}: add the depth, where water came in and the taste or TDS in Edit. They then show here instead of govt numbers.</p>` : ''}
-    ${allSame ? `<p class="small muted">Checked on 3,195 govt bores: ground shape and crack lines do not move these rows.${noOwn ? ' Only bores near your sites can: record where water came in at 3 drilled bores near here (yours or a neighbour\'s).' : ''}</p>` : ''}
+    ${allSame ? `<div class="cmp-area"><p><b>Depth, water and salt: no answer per site yet.</b> Govt bores are km away, so they give one figure for the whole area:</p>
+      <p class="cmp-area-v">${area.map(([k, v]) => `<span><span class="s">${k}</span> <b>${v.txt}</b></span>`).join('')}</p>
+      <p>That cannot tell sites 100 m apart. Only what was struck at or next to each site can.</p></div>` : `<div class="gw-profile">${compareSvg(rs)}</div>`}
+    ${bare.length ? `<div class="note"><p>Not recorded yet: depth, where water came in, taste or TDS. Fill one in and that site shows its own here.</p>
+      <div class="row">${bare.map(([id, c]) => `<button class="btn small" data-bore="${esc(id)}">${icon('edit')} ${esc(c)}</button>`).join('')}</div></div>` : ''}
     <p class="small muted">Green = better. Tap a site's name for its full report.</p>`;
   $$('[data-open]', pn.body).forEach(b => { b.onclick = () => onOpen?.(rs[+b.dataset.open].s, pn); });
+  $$('[data-bore]', pn.body).forEach(b => { b.onclick = () => onBore?.(b.dataset.bore, pn); });
 }
 
 /** One column per site: water depths 1–3 as bands, drill depth, and your crack. */
