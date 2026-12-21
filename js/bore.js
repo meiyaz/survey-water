@@ -331,9 +331,21 @@ export async function nearbyRecords(lat, lon, firstId) {
       pumpLow: an?.ok ? an.maxLvl * FT : calc ? calc.sim.lowest * FT : null, testDate: an?.ok ? tests[tests.length - 1].date : null,
       mainD: an?.ok ? (an.main ? an.main.ft * FT : null) : calc?.main?.add != null ? calc.main.ft * FT : null, calcHp: calc ? w.motorHp : null,
       strikes: strikesOf(w).map(x => ({ d: x.ft * FT, q: x.q ?? null })), dry: w.status === 'dry', color: (STATUS[w.status] || STATUS.working).color,
-      lph: w.status === 'dry' ? 0 : yieldLphOf(w), lat: w.lat, lon: w.lon,
+      lph: w.status === 'dry' ? 0 : yieldLphOf(w), lat: w.lat, lon: w.lon, tds: w.tds ?? null, taste: w.taste || null, status: w.status,
     };
   }));
+}
+/**
+ * nearbyRecords, plus your bores within 1 km that have no drilled depth entered but say something else: where water
+ * came in, the yield, dry, or how salty (TDS, taste). For the water report and Compare; those have depth: null.
+ */
+export async function ownFacts(lat, lon, firstId) {
+  const recs = await nearbyRecords(lat, lon, firstId), have = new Set(recs.map(r => r.id));
+  const extra = wells.filter(w => !have.has(w.id) && !['candidate', 'recharge', 'drilling'].includes(w.status))
+    .map(w => ({ w, d: haversine([lat, lon], [w.lat, w.lon]) })).filter(x => x.d <= 1000 || x.w.id === firstId)
+    .map(({ w, d }) => ({ id: w.id, code: w.code, name: w.name, dist: d, depth: null, strikes: strikesOf(w).map(x => ({ d: x.ft * FT, q: x.q ?? null })),
+      dry: w.status === 'dry', lph: w.status === 'dry' ? 0 : yieldLphOf(w), lat: w.lat, lon: w.lon, tds: w.tds ?? null, taste: w.taste || null, status: w.status }));
+  return [...recs, ...extra].sort((a, b) => (a.id === firstId ? -1 : b.id === firstId ? 1 : a.dist - b.dist));
 }
 const profileOpts = async (lat, lon, firstId, title) => ({
   title, bores: await nearbyRecords(lat, lon, firstId), onRecord: id => showWell(id, { fly: true }), onAdd: addWell,
@@ -441,8 +453,8 @@ export async function flowFrom() {
  * they share. Its Compare button sets it beside your sites and bores within 1 km.
  */
 export async function reportAt(lat, lon, title = 'Water report', firstId = null) {
-  const [profile, crack] = await Promise.all([profileOpts(lat, lon, firstId, title), crackAt(lat, lon).catch(() => null)]);
-  openReport(lat, lon, { title, own: profile.bores, crack, profile, onCompare: pn => compareNear(lat, lon, firstId, () => pn.close()) });
+  const [profile, crack, own] = await Promise.all([profileOpts(lat, lon, firstId, title), crackAt(lat, lon).catch(() => null), ownFacts(lat, lon, firstId)]);
+  openReport(lat, lon, { title, own, crack, profile, onCompare: pn => compareNear(lat, lon, firstId, () => pn.close()) });
 }
 export async function reportHere() { const at = await placeNow(SPOT); reportAt(at.lat, at.lon, `Water report · ${at.w ? at.label : at.how === 'gps' ? 'here' : 'this spot'}`, at.w?.id); }
 
@@ -453,7 +465,7 @@ const sitesNear = (lat, lon, r = 1000) => wells.filter(w => w.status !== 'rechar
 /** Compares points [{lat, lon, label, id}]: each gets its own report, your bores near it, and the map score. */
 export async function compareSites(points, title = 'Compare sites') {
   const list = await Promise.all(points.map(async p => ({
-    ...p, own: await nearbyRecords(p.lat, p.lon, p.id), crack: await crackAt(p.lat, p.lon).catch(() => null),
+    ...p, own: await ownFacts(p.lat, p.lon, p.id), crack: await crackAt(p.lat, p.lon).catch(() => null),
     clue: within(15000, clueTile(...tileOf(p.lat, p.lon))).then(t => t.at(p.lat, p.lon)).catch(() => null),
   })));
   openSitesCompare(list, { title, onOpen: s => reportAt(s.lat, s.lon, `Water report · ${s.label}`, s.id) });
