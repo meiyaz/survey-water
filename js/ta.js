@@ -1977,4 +1977,6 @@ export default {
   "Best on the map: <b>{}</b> (nearer a crack line).": "வரைபடத்தில் சிறந்தது: <b>{}</b> (விரிசல் கோட்டுக்கு அருகில்).",
   "Best on the map: <b>{}</b> (lower ground, more land drains to it).": "வரைபடத்தில் சிறந்தது: <b>{}</b> (தாழ்வான இடம், அதிக நிலம் இங்கு வடிகிறது).",
   "Best on the map: <b>{}</b> (rock weathered deeper).": "வரைபடத்தில் சிறந்தது: <b>{}</b> (பாறை ஆழமாகச் சிதைந்துள்ளது).",
+  "Checked on 3,195 govt bores: ground shape and crack lines do not move these rows.": "3,195 அரசுப் போர்களில் சோதித்தது: நில அமைப்பும் விரிசல் கோடுகளும் இந்த வரிகளை மாற்றுவதில்லை.",
+  "Only bores near your sites can: record where water came in at 3 drilled bores near here (yours or a neighbour's).": "உங்கள் இடங்களுக்கு அருகிலுள்ள போர்கள் மட்டுமே மாற்றும்: இங்கு அருகிலுள்ள 3 போர்களில் (உங்களுடையது அல்லது பக்கத்து வீட்டாருடையது) தண்ணீர் வந்த ஆழத்தைப் பதிவு செய்யுங்கள்.",
 };

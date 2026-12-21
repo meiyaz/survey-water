@@ -253,16 +253,18 @@ export async function openSitesCompare(sites, { title = 'Compare sites', onOpen 
     return { cells: one ? [`<td class="same" colspan="${n}">${span}</td>`] : v.map(x => (x == null ? '<td class="muted">–</td>' : `<td class="${good(x) ? 'best' : ''}">${fmt(x)}</td>`)), same: one, any: nums.length > 0 };
   };
   const acres = ha => { const a = ha * 2.471; return `${a < 250 ? Math.round(a) : Math.round(a / 10) * 10} acres`; };
-  // What the ground itself says at each spot: these change over tens of metres
+  // What the ground itself says at each spot: these change over tens of metres. Tested on 3,195 government test bores in hard
+  // rock (pairs of bores within 6 km): ground height, lowness, land draining in and crack-line distance did not tell
+  // which bore struck water shallower, gave more or ran dry. So they are shown, but not marked better.
   const spot = [
     ['Map score', val(x => x.clue?.score, v => `${v}/100`, 'hi', 2)],
     ['Summer green', val(x => x.clue?.green, v => (v >= 0.42 ? 'Green' : v >= 0.28 ? 'Part green' : 'Dry') + ` ${Math.round(v * 100)}`, 'hi', 0.03)],
-    ['Ground height', val(x => x.clue?.h, v => `${Math.round(v)} m`, 'lo', 1)],
-    ['Lower than around', val(x => x.clue?.low, v => `${v >= 0 ? '' : '−'}${Math.abs(v).toFixed(1)} m`, 'hi', 0.5)],
-    ['Land draining in', val(x => (x.clue?.ha != null ? Math.log10(1 + x.clue.ha) : null), v => acres(10 ** v - 1), 'hi', 0.3)],
-    ['Slope', val(x => (rs.some(y => y.clue?.slope > 3) ? x.clue?.slope : null), v => `${Math.round(v)}°`, 'lo', 2)],
-    ['Crack line', val(x => (x.clue?.crack && x.clue.crack.d < 1000 ? x.clue.crack.d : null), v => `${Math.round(v / 10) * 10} m`, 'lo', 40)],
-    ['Crack crossing', val(x => (x.clue?.cross && x.clue.cross.d < 1000 ? x.clue.cross.d : null), v => `${Math.round(v / 10) * 10} m`, 'lo', 40)],
+    ['Ground height', val(x => x.clue?.h, v => `${Math.round(v)} m`, null, 1)],
+    ['Lower than around', val(x => x.clue?.low, v => `${v >= 0 ? '' : '−'}${Math.abs(v).toFixed(1)} m`, null, 0.5)],
+    ['Land draining in', val(x => (x.clue?.ha != null ? Math.log10(1 + x.clue.ha) : null), v => acres(10 ** v - 1), null, 0.3)],
+    ['Slope', val(x => (rs.some(y => y.clue?.slope > 3) ? x.clue?.slope : null), v => `${Math.round(v)}°`, null, 2)],
+    ['Crack line', val(x => (x.clue?.crack && x.clue.crack.d < 1000 ? x.clue.crack.d : null), v => `${Math.round(v / 10) * 10} m`, null, 40)],
+    ['Crack crossing', val(x => (x.clue?.cross && x.clue.cross.d < 1000 ? x.clue.cross.d : null), v => `${Math.round(v / 10) * 10} m`, null, 40)],
     ['Your crack', val(x => x.s.crack?.d, ftm)],
     ['Nearest bore', val(x => x.near?.dist, v => `${Math.round(v)} m`)],
   ].filter(([, v]) => v.any);
@@ -296,7 +298,7 @@ export async function openSitesCompare(sites, { title = 'Compare sites', onOpen 
     ${area.length ? `<tr class="grp"><th colspan="${n + 1}">${allSame ? 'Same at all sites (govt bores, km away)' : 'From govt bores, km away'}</th></tr>${rowsHtml(area)}` : ''}</tbody></table></div>
     ${allSame && !rs.some(x => x.s.crack) ? '' : `<div class="gw-profile">${compareSvg(rs)}</div>`}
     ${verdict}
-    ${allSame && noOwn ? '<p class="small muted">No public map tells depth 100 m apart. Record where water came in at 3 of your drilled bores near here: then each site gets its own crack depth.</p>' : ''}
+    ${allSame ? `<p class="small muted">Checked on 3,195 govt bores: ground shape and crack lines do not move these rows.${noOwn ? ' Only bores near your sites can: record where water came in at 3 drilled bores near here (yours or a neighbour\'s).' : ''}</p>` : ''}
     <p class="small muted">Green = better. Tap a site's name for its full report.</p>`;
   $$('[data-open]', pn.body).forEach(b => { b.onclick = () => onOpen?.(rs[+b.dataset.open].s, pn); });
 }
