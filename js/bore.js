@@ -36,7 +36,7 @@ const OWNERS = { mine: 'Mine', neighbour: 'Neighbour', public: 'Public / Govt' }
 const YIELD_UNITS = { inch: 'inch', lph: 'L/hr', lpm: 'L/min', gph: 'gal/hr' };
 
 let wells = [];
-let group, candMarker, guideLayer;
+let group, candMarker;
 let selectedId = null;
 let filter = 'all';
 let settings;
@@ -796,51 +796,8 @@ function viewPhoto(src, pid, wellId) {
   };
 }
 
-/* ---------- Guide to a borewell ---------- */
-let guideStop = null;
-function stopGuide() { guideStop?.(); guideStop = null; }
-
-async function startGuide(w) {
-  stopGuide();
-  window.__keepGps = true;
-  const release = await keepAwake();
-  guideLayer = L.layerGroup().addTo(map);
-  const target = [w.lat, w.lon];
-  let heading = null, lastFix = null, arrived = false, fitted = false;
-  const body = sheet.show(`<div class="sh-head"><h2>Finding ${esc(w.code)}<span class="sub" id="gdSub">Waiting for GPS…</span></h2>
-      <button class="sh-close" data-a="stop" aria-label="Stop">${icon('close')}</button></div>
-    <div class="guide"><svg class="arrow" id="gdArrow" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="#e0f0fa"/><path d="M50 10 L72 70 L50 58 L28 70 Z" fill="#0369a1"/></svg>
-      <div class="dist" id="gdDist">–</div><div class="muted" id="gdDir">&nbsp;</div></div>
-    <p class="note" id="gdNote">Hold the phone flat. The arrow uses the compass; if it seems off, wave the phone in a figure-8 to calibrate.</p>
-    <button class="btn" style="width:100%" data-a="stop">Stop</button>`, 'half');
-  const update = () => {
-    if (!lastFix) return;
-    const me = [lastFix.lat, lastFix.lon];
-    const d = haversine(me, target), br = bearing(me, target);
-    const h = heading ?? (lastFix.speed > 0.8 && lastFix.heading != null ? lastFix.heading : null);
-    $('#gdArrow', body).style.transform = `rotate(${h != null ? br - h : br}deg)`;
-    $('#gdDist', body).textContent = fmtDist(d);
-    $('#gdDir', body).textContent = `${Math.round(br)}° ${compass(br)}${h == null ? ' · arrow shows direction from North (no compass)' : ''}`;
-    $('#gdSub', body).textContent = `Your GPS ±${Math.round(lastFix.acc)} m · point ${accText(w)}`;
-    const near = d <= Math.max(3, lastFix.acc * 0.8 + (w.acc || 0));
-    if (near && !arrived) { arrived = true; vibrate([60, 60, 60]); $('#gdNote', body).innerHTML = '<b>You are at the spot</b> (within GPS accuracy). Look around within a couple of metres.'; }
-    if (!near && d > 8) arrived = false;
-    guideLayer.clearLayers();
-    L.polyline([me, target], { color: '#0369a1', weight: 3, dashArray: '6 6', interactive: false }).addTo(guideLayer);
-    if (!fitted) { fitted = true; fitBounds(L.latLngBounds([me, target]), 19); }
-  };
-  const stopWatch = watch(f => { lastFix = f; update(); }, e => toast(geoErrorText(e), 4500));
-  const stopCompass = await startCompass(h => { heading = h; update(); });
-  const bl = backLayer(() => end(true));
-  function end(fromBack) {
-    stopWatch(); stopCompass(); release(); window.__keepGps = false;
-    if (guideLayer) { map.removeLayer(guideLayer); guideLayer = null; }
-    guideStop = null;
-    if (!fromBack) bl.close();
-  }
-  guideStop = () => end(false);
-  body.querySelectorAll('[data-a="stop"]').forEach(x => x.onclick = () => { end(false); showWell(w.id); });
-}
+/* ---------- Guide to a borewell: the point locator (locator.js) ---------- */
+const startGuide = w => import('./locator.js').then(m => m.openLocator({ target: { id: w.id, label: w.code, lat: w.lat, lon: w.lon, acc: w.acc ?? null, kind: w.status } }));
 
 /* ---------- New site check ---------- */
 export async function checkSite() {

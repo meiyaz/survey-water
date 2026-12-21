@@ -519,3 +519,31 @@ details.more { margin: 6px 0 4px; }
 .ll-msg.bad { color: #b91c1c; font-weight: 600; }
 details.more > summary { cursor: pointer; font-weight: 600; color: #0369a1; padding: 8px 0; }
 .gw-table.cmp-rep tbody th { white-space: normal; max-width: 96px; font-size: 12.5px; line-height: 1.25; }
+
+/* ---------- Point locator ---------- */
+.panel.panel-dark { background: #031321; color: #e2e8f0; }
+.panel.panel-dark .panel-head { background: #031321; color: #e2e8f0; border-color: #0b2a40; }
+.panel.panel-dark .panel-head .icon-btn { color: #e2e8f0; }
+.loc { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.loc-top { text-align: center; }
+.loc-name { font-size: 20px; font-weight: 800; letter-spacing: .3px; }
+.loc-kind { font-size: 13px; color: #94a3b8; min-height: 1em; }
+.loc-stage { width: min(100%, 400px); aspect-ratio: 1; }
+.loc-stage canvas { width: 100%; height: 100%; display: block; border-radius: 50%; box-shadow: 0 0 0 2px #0e3a57, 0 0 40px rgba(34, 211, 238, .18); }
+.loc.here .loc-stage canvas { box-shadow: 0 0 0 2px #15803d, 0 0 46px rgba(74, 222, 128, .45); transition: box-shadow .4s; }
+.loc-read { text-align: center; }
+.loc-dist { font-size: 46px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; color: #fbbf24; }
+.loc.here .loc-dist { color: #4ade80; }
+.loc-hint { font-size: 17px; font-weight: 700; margin-top: 4px; }
+.loc-gps { font-size: 12.5px; color: #94a3b8; margin-top: 2px; }
+.loc-pin { width: min(100%, 400px); background: #0b2a40; border-radius: 12px; padding: 10px 12px; text-align: center; }
+.loc-pin p { margin: 4px 0; }
+.loc-peg { font-size: 16px; color: #fde68a; }
+.loc-list { display: flex; gap: 8px; overflow-x: auto; width: 100%; padding: 2px 2px 6px; scrollbar-width: none; }
+.loc-chip { flex: none; display: flex; align-items: center; gap: 6px; background: #0b2a40; color: #e2e8f0; border: 1px solid #12405f; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; }
+.loc-chip small { color: #94a3b8; }
+.loc-chip.on { border-color: #fbbf24; background: #3b2f0a; }
+.loc-chip .dot { width: 9px; height: 9px; border-radius: 50%; }
+.loc-acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: 100%; }
+.loc-acts .btn { flex: 1 1 160px; }
+.panel-dark .btn:not(.water) { background: #0b2a40; color: #e2e8f0; border-color: #12405f; }

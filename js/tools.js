@@ -7,6 +7,7 @@ import { openField, lookup } from './land.js';
 import { startDrillLog } from './drilllog.js';
 import { openHarvest } from './harvest.js';
 import { startWalk } from './walk.js';
+import { locateHere } from './locator.js';
 
 /** The analysis of the land in the middle of the map, or where you stand. */
 async function analyseHere() {
@@ -27,6 +28,7 @@ const tools = () => [
     ['chart', 'Compare sites', 'Your sites and bores side by side', compareHere],
     ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', analyseHere],
     ['target', 'Check one site', 'Rates a single point for a new bore', checkSite],
+    ['gps', 'Point locator', 'Walk to a site or bore, metre by metre, and pin the peg', locateHere],
     ['nav', 'Water flow map', 'Which way underground water moves', flowFrom],
   ]],
   ['Land and rain', [
