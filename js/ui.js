@@ -1,5 +1,7 @@
 // UI helpers: icons, bottom sheet, full-screen panels, popovers, toast.
 export const ICONS = {
+  sound: '<path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16.500 8.500a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/>',
+  mute: '<path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="m17 9.500 5 5M22 9.500l-5 5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   menu: '<circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/>',
@@ -35,6 +37,8 @@ export const ICONS = {
   bolt: '<path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z"/>',
   tools: '<path d="M14.5 6.5a4 4 0 0 1 5-3.9L17 5l2 2 2.4-2.5a4 4 0 0 1-5.3 5L8 17.6A2.1 2.1 0 0 1 5 14.7l8.1-8.1"/><path d="m4 4 6 6M14 14l6 6"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
+  minus: '<path d="M6 12h12"/>',
+  next: '<path d="m9 5 7 7-7 7"/>',
   site: '<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z"/><path d="M4 21h16"/>',
 };
 export const icon = (name, cls = '') => `<svg viewBox="0 0 24 24" class="i ${cls}" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -136,6 +140,44 @@ export const sheet = {
   },
 };
 
+/* ---------- Movement (left out where the phone asks for less of it) ---------- */
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Brings elements in one after another. */
+export function rise(els, step = 45) {
+  if (calm() || document.hidden) return;
+  [...els].slice(0, 16).forEach((n, i) => n.animate?.([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: i * step, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }));
+}
+/** Inside `el`, what replaces a "loading" line comes in with `rise`. */
+function watchFill(el) {
+  const is = n => n.classList?.contains('loading');
+  new MutationObserver(list => {
+    const m = list.find(x => [...x.removedNodes].some(is));
+    if (m && m.target.isConnected && ![...m.target.children].some(is)) rise(m.target.children);
+  }).observe(el, { childList: true, subtree: true });
+}
+/** Takes a layer off the screen, sliding it away first. */
+function leave(el) {
+  if (calm() || document.hidden || el.classList.contains('tools-pop')) { el.remove(); return; }
+  el.classList.add('leaving'); setTimeout(() => el.remove(), 170);
+}
+/** Runs the ground drawing's movement once it is on screen: the bore goes down, then water comes in. */
+export function playSeen(root) {
+  const svg = root && $('svg.ground', root);
+  if (!svg || calm() || !('IntersectionObserver' in window)) return;
+  svg.classList.add('wait');
+  const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); svg.classList.replace('wait', 'play'); } }, { threshold: 0.2 });
+  io.observe(svg);
+}
+/** Counts a number up from 0 to `to`. */
+export function countUp(el, to) {
+  if (!el || !to || calm() || document.hidden) return;
+  const t0 = performance.now(), D = 650, put = v => { el.textContent = Math.round(v); };
+  put(0);
+  const step = t => { const k = Math.min(1, Math.max(0, (t - t0) / D)); put(to * (1 - (1 - k) ** 3)); if (k < 1 && el.isConnected) requestAnimationFrame(step); };
+  requestAnimationFrame(step); setTimeout(() => put(to), D + 150);
+}
+watchFill(sheet.body ?? $('#sheetBody'));
+
 /* ---------- Back-button aware layers (panels, popovers) ---------- */
 // One "guard" history entry sits on top while any layer is open, so the phone's Back button
 // closes the top layer instead of leaving the app. The guard never stacks up, so history can't drift.
@@ -184,13 +226,13 @@ export function panel({ title, body = '', foot = '', onClose } = {}) {
   el.innerHTML = `<div class="panel-head"><button class="icon-btn" data-act="close" aria-label="Back">${icon('back')}</button><h3>${esc(title)}</h3></div>
     <div class="panel-body">${body}</div>${foot ? `<div class="panel-foot">${foot}</div>` : ''}`;
   document.body.appendChild(el);
-  hydrateIcons(el);
+  hydrateIcons(el); watchFill(el);
   let closed = false;
   const layer = {
     el, body: $('.panel-body', el), foot: $('.panel-foot', el),
     close(fromPop) {
       if (closed) return; closed = true;
-      el.remove(); popLayer(layer, fromPop); onClose?.();
+      leave(el); popLayer(layer, fromPop); onClose?.();
     },
   };
   $('[data-act="close"]', el).onclick = () => layer.close();
@@ -227,7 +269,7 @@ export function popover(html, { onClose } = {}) {
     el,
     close(fromPop) {
       if (closed) return; closed = true;
-      el.remove(); ov.hidden = true; ov.onclick = null; popLayer(layer, fromPop); onClose?.();
+      leave(el); ov.hidden = true; ov.onclick = null; popLayer(layer, fromPop); onClose?.();
     },
   };
   ov.onclick = () => layer.close();
@@ -256,17 +298,20 @@ export async function copyText(text) {
   catch { toast(text, 5000); }
 }
 
+export function saveFile(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 20000);
+}
+
 export async function shareOrDownload({ title, text, url, file }) {
   try {
     if (file && navigator.canShare?.({ files: [file] })) { await navigator.share({ title, text, files: [file] }); return; }
     if (!file && navigator.share) { await navigator.share({ title, text, url }); return; }
   } catch (e) { if (e.name === 'AbortError') return; }
-  if (file) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file); a.download = file.name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  } else {
+  if (file) saveFile(file);
+  else {
     copyText([text, url].filter(Boolean).join('\n'));
   }
 }

@@ -1,7 +1,7 @@
 // GPS helpers: live location, precise averaged capture, compass heading, screen wake lock.
 import { makeLocal } from './geo.js';
 
-const GEO_OPTS = { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 };
+const GEO_OPTS = { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 };
 
 export function geoErrorText(err) {
   if (!('geolocation' in navigator)) return 'This device/browser has no GPS access.';
@@ -29,6 +29,11 @@ const toFix = p => ({
   alt: p.coords.altitude, altAcc: p.coords.altitudeAccuracy, heading: p.coords.heading, speed: p.coords.speed, t: p.timestamp,
 });
 
+/** A rough position at once (from the network or a recent fix), to move the map while the GPS starts. */
+export function roughFix(cb) {
+  navigator.geolocation?.getCurrentPosition(p => cb(toFix(p)), () => {}, { enableHighAccuracy: false, maximumAge: 60000, timeout: 4000 });
+}
+
 export function quality(acc) {
   if (acc == null) return { label: '–', cls: 'q-poor' };
   if (acc <= 3) return { label: 'Excellent', cls: 'q-ex' };
@@ -44,11 +49,13 @@ const median = a => { const s = [...a].sort((x, y) => x - y); const m = s.length
  *  - drops the first fixes while the receiver settles
  *  - ignores fixes worse than maxAcc
  *  - rejects outliers (> 2.5 × median spread) and weights by 1/accuracy²
+ *  - stops as soon as the readings agree (about 5 s in the open), at most `seconds` after the first one: phone GPS
+ *    errors drift over minutes, so standing there longer adds almost nothing
  * onUpdate(state) is called on every fix. Returns {stop(useNow), done: Promise<result>}.
  */
-export function captureAveraged({ seconds = 45, maxAcc = 30, warmup = 2, onUpdate } = {}) {
+export function captureAveraged({ seconds = 10, maxAcc = 30, warmup = 1, onUpdate } = {}) {
   const fixes = [];
-  let seen = 0, stopped = false, resolveFn, rejectFn, timer, unwatch;
+  let seen = 0, stopped = false, resolveFn, rejectFn, timer, unwatch, t1 = null, spare = null;
   const t0 = performance.now();
   const done = new Promise((res, rej) => { resolveFn = res; rejectFn = rej; });
 
@@ -66,8 +73,8 @@ export function captureAveraged({ seconds = 45, maxAcc = 30, warmup = 2, onUpdat
     const cx = sx / sw, cy = sy / sw;
     const rms = Math.sqrt(inl.reduce((s, p) => s + (p.xy[0] - cx) ** 2 + (p.xy[1] - cy) ** 2, 0) / inl.length);
     const medAcc = median(inl.map(p => p.acc));
-    // Conservative estimate: phone errors are correlated over time, so averaging does not shrink them by √n.
-    const est = Math.max(rms, medAcc / 2, 1);
+    // Phone errors drift together, so a few seconds of averaging does not make the point better than the phone says
+    const est = Math.max(rms, medAcc, 1);
     const [lon, lat] = loc.inv(cx, cy);
     const alts = inl.map(p => p.alt).filter(a => a != null);
     return {
@@ -78,9 +85,11 @@ export function captureAveraged({ seconds = 45, maxAcc = 30, warmup = 2, onUpdat
   };
 
   const state = (last) => {
-    const elapsed = (performance.now() - t0) / 1000;
+    const elapsed = t1 == null ? 0 : (performance.now() - t1) / 1000; // since the first reading
     return { elapsed, seconds, last, result: compute(), count: fixes.length, seen };
   };
+
+  const settled = ({ elapsed: t, result: r }) => r && r.n >= 4 && r.medAcc <= (t < 5 ? 5 : t < 8 ? 10 : 20) && r.rms <= Math.max(1.5, r.medAcc / 2);
 
   const finish = () => {
     if (stopped) return; stopped = true;
@@ -91,19 +100,22 @@ export function captureAveraged({ seconds = 45, maxAcc = 30, warmup = 2, onUpdat
 
   unwatch = watch(f => {
     if (stopped) return;
-    seen++;
-    if (seen > warmup && f.acc <= maxAcc) fixes.push(f);
-    onUpdate?.(state(f));
+    seen++; t1 ??= performance.now();
+    if (f.acc <= maxAcc) { if (seen > warmup) fixes.push(f); else spare = f; }
+    const s = state(f);
+    onUpdate?.(s);
+    if (settled(s)) finish();
   }, e => {
     if (e.code === 3 && fixes.length) return; // timeout between fixes – keep waiting
     if (!stopped) { stopped = true; clearInterval(timer); unwatch?.(); rejectFn(new Error(geoErrorText(e))); }
   });
 
   timer = setInterval(() => {
-    const s = state(null);
+    const s = state(null), waited = (performance.now() - t0) / 1000;
     onUpdate?.(s);
+    if (s.elapsed >= seconds && !fixes.length && spare) fixes.push(spare); // a phone lying still may send one reading only
     if (s.elapsed >= seconds && fixes.length) finish();
-    if (s.elapsed >= seconds + 30 && !fixes.length) { stopped = true; clearInterval(timer); unwatch?.(); rejectFn(new Error('No GPS fix with acceptable accuracy. Move to open sky and try again.')); }
+    else if (s.elapsed >= seconds + 8 || (t1 == null && waited >= 25)) { stopped = true; clearInterval(timer); unwatch?.(); rejectFn(new Error('No GPS fix with acceptable accuracy. Move to open sky and try again.')); }
   }, 1000);
 
   return {

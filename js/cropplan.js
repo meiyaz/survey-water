@@ -3,7 +3,7 @@
 // What a crop takes each day: crop factor (FAO-56 tables 11 and 12: stage lengths, Kc at start, middle and end) ×
 // usual crop water use (ET0) of the month here, less the usual rain the soil keeps (FAO effective rain), by drip
 // (paddy by flooding, with water lost into the ground). Acres: the bore's water in each month of the season over what
-// one acre takes then; the tightest month sets the answer. Salt: the bore's own TDS or taste, else the water report's
+// one acre takes then; the tightest month sets the answer. Salt: the bore's own TDS or taste, else the bore guide's
 // estimate, against FAO-29 salt tolerance (soil salt taken as 1.5 × water salt, the FAO rule for usual leaching).
 import { resultPanel, esc, $$ } from './ui.js';
 import { outlook } from './lowwater.js';
@@ -83,25 +83,30 @@ async function saltHere(at) {
   } catch { return null; }
 }
 
-const ac = a => (a == null ? '–' : a >= 10 ? `${Math.round(a)} ac` : a >= 1 ? `${a.toFixed(1)} ac` : `${Math.round(a * 100)} cents`);
+export const ac = a => (a == null ? '–' : a >= 10 ? `${Math.round(a)} ac` : a >= 1 ? `${a.toFixed(1)} ac` : `${Math.round(a * 100)} cents`);
 const lakh = l => `${(l / 1e5).toFixed(l < 1e6 ? 1 : 0)} lakh L`;
 const SALT = { ok: ['g', 'Salt OK'], some: ['a', 'Some loss'], bad: ['r', 'Too salty'] };
 
+/** Every crop worked out for a bore or a planned one, the best first: {o, u, salt, ms, rows, rank}; no rows when there is no water. */
+export async function cropRows(at) {
+  const [o, u, salt] = await Promise.all([outlook(at), usualMonths(at.lat, at.lon), saltHere(at)]), ms = o.months;
+  const rows = Math.max(...ms.map(x => x.water)) ? CROPS.map(c => {
+    const now = plan(c, 0, ms, u), all = c[1] ? Array.from({ length: 12 }, (_, s) => plan(c, s, ms, u)) : [now];
+    const best = all.reduce((a, x) => ((x.acres ?? 0) > (a.acres ?? 0) + 0.005 ? x : a));
+    return { c, now, best, fit: saltFit(c, salt?.ec) };
+  }) : [];
+  rows.sort((a, b) => rank(a) - rank(b) || (b.best.acres ?? 0) - (a.best.acres ?? 0));
+  return { o, u, salt, ms, rows };
+}
+export const rank = r => (r.fit?.[0] === 'bad' ? 2 : r.fit?.[0] === 'some' ? 1 : 0);
+
 export function openCropPlan(at) {
   return resultPanel(`Crop planner · ${at.label}`, async el => {
-    const [o, u, salt] = await Promise.all([outlook(at), usualMonths(at.lat, at.lon), saltHere(at)]);
-    const ms = o.months;
-    if (!Math.max(...ms.map(x => x.water))) {
+    const { o, u, salt, ms, rows } = await cropRows(at);
+    if (!rows.length) {
       el.innerHTML = `<div class="wt-v pt-f warn"><b>No water to plan with</b><div>The pump analysis finds no water from this bore in any month.</div></div><p class="small muted">${o.bore.line}</p>`;
       return;
     }
-    const rows = CROPS.map(c => {
-      const now = plan(c, 0, ms, u), all = c[1] ? Array.from({ length: 12 }, (_, s) => plan(c, s, ms, u)) : [now];
-      const best = all.reduce((a, x) => ((x.acres ?? 0) > (a.acres ?? 0) + 0.005 ? x : a));
-      return { c, now, best, fit: saltFit(c, salt?.ec) };
-    });
-    const rank = r => (r.fit?.[0] === 'bad' ? 2 : r.fit?.[0] === 'some' ? 1 : 0);
-    rows.sort((a, b) => rank(a) - rank(b) || (b.best.acres ?? 0) - (a.best.acres ?? 0));
     const good = rows.filter(r => rank(r) === 0 && r.best.acres), top = good.filter(r => r.c[1]).slice(0, 3), soon = good.filter(r => r.c[1] && r.now.acres).sort((a, b) => b.now.acres - a.now.acres).slice(0, 3);
     const line = (list, k) => list.map(r => `<b class="s">${esc(r.c[0])}</b> <span class="s">${ac(r[k].acres)}</span>${k === 'best' && r.best.s ? ` <span class="s">${M[ms[r.best.s].m].slice(0, 3)}</span>` : ''}`).join(' · ');
     const v = good.length

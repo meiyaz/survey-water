@@ -9,7 +9,7 @@ import { captureAveraged, quality, keepAwake } from './gps.js';
 import { haversine, makeLocal, ringAreaXY, areaUnits, simplifyDP, measurePolygon, fmtDist, n0, n2 } from './geo.js';
 import { sfNo, landHome, openField } from './land.js';
 
-const CORNER_S = 8, DRAFT = 'walkDraft';
+const CORNER_S = 6, DRAFT = 'walkDraft';
 let live = null;   // the walk going on
 let shown = null;  // the finished land drawn on the map
 export const isWalking = () => !!live;

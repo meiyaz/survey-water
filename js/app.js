@@ -4,18 +4,19 @@ import { initMap, map, showOverlays, showLayersPanel, startLocating, toggleMeasu
 import { initLand, landHome, landResume, onLandMapClick, lookup } from './land.js';
 import { initBore, placesHome } from './bore.js';
 import { openExport } from './io.js';
-import { openTools } from './tools.js';
+import { openTools, closeTools } from './tools.js';
 import { isWalking } from './walk.js';
 import { startTamil } from './i18n.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.16.0';
+const VERSION = '1.19.0';
 
-/** Light up a tab: 'map' or 'places'. Tools only opens its list. */
+/** Light up a tab: 'map', 'places' or 'tools'. */
 export function setTab(t) { $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t)); }
 function onTab(t) {
-  if (t === 'tools') return isWalking() ? toast('Finish or close the boundary walk first') : openTools();
+  if (t === 'tools') { if (isWalking()) return toast('Finish or close the boundary walk first'); const was = $('.tabbar .active')?.dataset.tab; openTools(was); setTab('tools'); return; }
+  closeTools();
   if (isMeasuring()) toggleMeasure();
   if (isWalking()) return toast('Finish or close the boundary walk first');
   if (t === 'places') placesHome(); else landResume();
@@ -113,7 +114,6 @@ async function openSettings() {
     body: `<div class="field"><span>Language</span><div class="seg" id="sLang" translate="no">${[['en', 'English'], ['ta', 'தமிழ்']].map(([v, n]) => `<button data-v="${v}" class="${lang === v ? 'on' : ''}">${n}</button>`).join('')}</div></div>
       ${lang === 'ta' ? '<p class="hint">Some parts stay in English, such as village names and official map words.</p>' : ''}
       <div class="field"><span>Depth unit</span><div class="seg" id="sUnit">${['ft', 'm'].map(u => `<button data-v="${u}" class="${s.depthUnit === u ? 'on' : ''}">${u === 'ft' ? 'Feet' : 'Metres'}</button>`).join('')}</div></div>
-      <label class="field"><span>Precise GPS: averaging time</span><select id="sGps">${[20, 30, 45, 60, 90, 120].map(v => `<option value="${v}" ${s.gpsSeconds === v ? 'selected' : ''}>${v} seconds${v === 45 ? ' (recommended)' : ''}</option>`).join('')}</select></label>
       <label class="field"><span>Warn when a new site is closer than (m) to another borewell</span><input id="sSpace" type="number" inputmode="numeric" value="${s.spacingM}"></label>
       <p class="hint">Set this to your local rule of thumb or the distance your district groundwater office asks for.</p>
       <div class="section-title">Storage</div>
@@ -126,7 +126,6 @@ async function openSettings() {
     $$('#sUnit button', pn.el).forEach(x => x.classList.toggle('on', x === b));
     await saveSettings({ depthUnit: b.dataset.v });
   });
-  $('#sGps', pn.el).onchange = e => saveSettings({ gpsSeconds: +e.target.value });
   $('#sSpace', pn.el).onchange = e => saveSettings({ spacingM: Math.max(0, +e.target.value || 0) });
   $('#sClear', pn.el).onclick = async () => {
     const keys = await caches.keys();
@@ -187,7 +186,7 @@ async function boot() {
   window.addEventListener('online', () => toast('Back online'));
   let retryToastAt = 0; // one note per slow spell, not one per request
   window.addEventListener('lw:net-retry', () => {
-    if (Date.now() - retryToastAt < 10000) return;
+    if (Date.now() - retryToastAt < 10000 || document.querySelector('.panel')) return; // a panel shows its own progress, and the message would cover its top
     retryToastAt = Date.now();
     toast('Government map server is slow – trying again…', 3500);
   });
