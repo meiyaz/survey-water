@@ -10,7 +10,7 @@ import { startTamil } from './i18n.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 
 /** Light up a tab: 'map' or 'places'. Tools only opens its list. */
 export function setTab(t) { $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t)); }
@@ -170,6 +170,7 @@ async function boot() {
   await initBore();
   $$('.tabbar button').forEach(b => { b.onclick = () => onTab(b.dataset.tab); });
   $('#layersBtn').onclick = showLayersPanel;
+  $('#finderBtn').onclick = () => import('./locator.js').then(m => m.locateHere());
   $('#locateBtn').onclick = () => startLocating();
   $('#measureBtn').onclick = () => { if (isWalking()) return toast('Finish or close the boundary walk first'); toggleMeasure(landResume); };
   $('#menuBtn').onclick = openMenu;
