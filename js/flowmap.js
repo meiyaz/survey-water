@@ -166,7 +166,7 @@ function differ(a, b) {
   return gap > 15 + 2.75 * Math.hypot(a.x - b.x, a.y - b.y) ? 'depth' : null;
 }
 
-async function analyse(lat, lon, title) {
+export async function analyse(lat, lon, title) {
   const loc = makeLocal(lat, lon), toLL = ([x, y]) => { const [lo, la] = loc.inv(x, y); return [la, lo]; };
   const [w, s] = loc.inv(-HALF - 200, -HALF - 200), [e, n] = loc.inv(HALF + 200, HALF + 200);
   const [vw, vs] = loc.inv(-VIEW, -VIEW), [ve, vn] = loc.inv(VIEW, VIEW);
@@ -254,8 +254,8 @@ async function analyse(lat, lon, title) {
       b.from = dirFrom(b, whole.slice(0, b.near.i + 1).concat([b.near.q]));
       b.area = b.entry;
     } else if (!b.dry) { b.from = dirFrom(b, b.path); b.area = b.k; }
-    if (!b.group) { // how far the nearest stream is
-      const o = [...around([b.k], 10)].filter(k => acc[k] * HA >= STREAM).map(k => { const [x, y] = cellXY(k); return { d: Math.hypot(x - b.x, y - b.y), deg: bearingOf(x - b.x, y - b.y) }; }).sort((p, q) => p.d - q.d)[0];
+    if (!b.group) { // how far the nearest stream is, of those drawn
+      const o = [...around([b.k], 10)].filter(k => acc[k] * HA >= SHOW).map(k => { const [x, y] = cellXY(k); return { d: Math.hypot(x - b.x, y - b.y), deg: bearingOf(x - b.x, y - b.y) }; }).sort((p, q) => p.d - q.d)[0];
       if (o?.d <= 500) b.miss = o;
     }
   }
@@ -282,7 +282,7 @@ function dirFrom(b, line) {
 
 /* ---------- Drawing on the map ---------- */
 // Told apart by colour and letter; checked for colour-blind sight. Streams that feed no bore here are pale blue.
-const COLORS = ['#ffc233', '#ff5c9e', '#35d07f', '#a58bff', '#ff7a33'], PALE = '#9bd8ff', DARK = '#04161f';
+export const COLORS = ['#ffc233', '#ff5c9e', '#35d07f', '#a58bff', '#ff7a33'], PALE = '#9bd8ff', DARK = '#04161f';
 let current = null;
 
 function draw(a, onTap) {
@@ -345,7 +345,8 @@ function draw(a, onTap) {
 
 /* ---------- The sheet ---------- */
 const about = d => (d < 995 ? `${Math.max(10, Math.round(d / 10) * 10)} m` : fmtDist(d));
-function rowOf(b, a, unit) {
+/** What the map says about one bore: {main, notes, sure}. */
+export function rowText(b, a, unit = 'ft') {
   const from = b.from == null ? '' : `<b>${dirName(b.from)}</b>`, x = b.group, notes = [];
   let main;
   if (b.dry) main = b.miss ? `Dry. The nearest stream runs about ${about(b.miss.d)} to the <b>${dirName(b.miss.deg)}</b>` : 'Dry. No stream runs within 500 m';
@@ -358,6 +359,10 @@ function rowOf(b, a, unit) {
   if (b.kind === 'seep' && b.miss) notes.push(`The nearest stream runs about ${about(b.miss.d)} to the <b>${dirName(b.miss.deg)}</b>`);
   if (st.length) notes.push(`Water comes in at ${st.map(z => Math.round(unit === 'm' ? z.ft * 0.3048 : z.ft)).join(', ')} ${unit === 'm' ? 'm' : 'ft'}`);
   const sure = x && b.near.d < 100 && a.perKm >= 1 && (x.crack || b.area != null && a.land(b.area).cells.length * HA >= 20);
+  return { main, notes, sure };
+}
+function rowOf(b, a, unit) {
+  const { main, notes, sure } = rowText(b, a, unit), x = b.group;
   return `<li data-i="${a.list.indexOf(b)}" role="button" tabindex="0"><span class="flow-b" translate="no" style="background:${x ? x.color : '#dbe3e8'}">${x ? x.name : b.dry ? '×' : '·'}</span>
     <div class="grow"><div class="t"${b.w ? ' translate="no"' : ''}>${esc(b.code)}</div><div class="s">${main}</div>${notes.map(t => `<div class="s">${t}</div>`).join('')}<div class="s flow-land" hidden></div></div>
     <div class="r">${b.dry || b.kind === 'own' ? '' : `<span class="flow-sure${sure ? ' yes' : ''}">${sure ? 'Likely' : 'Less sure'}</span>`}</div></li>`;

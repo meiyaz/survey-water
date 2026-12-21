@@ -4,18 +4,19 @@ import { initMap, map, showOverlays, showLayersPanel, startLocating, toggleMeasu
 import { initLand, landHome, landResume, onLandMapClick, lookup } from './land.js';
 import { initBore, placesHome } from './bore.js';
 import { openExport } from './io.js';
-import { openTools } from './tools.js';
+import { openTools, closeTools } from './tools.js';
 import { isWalking } from './walk.js';
 import { startTamil } from './i18n.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.16.0';
+const VERSION = '1.17.0';
 
-/** Light up a tab: 'map' or 'places'. Tools only opens its list. */
+/** Light up a tab: 'map', 'places' or 'tools'. */
 export function setTab(t) { $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t)); }
 function onTab(t) {
-  if (t === 'tools') return isWalking() ? toast('Finish or close the boundary walk first') : openTools();
+  if (t === 'tools') { if (isWalking()) return toast('Finish or close the boundary walk first'); const was = $('.tabbar .active')?.dataset.tab; openTools(was); setTab('tools'); return; }
+  closeTools();
   if (isMeasuring()) toggleMeasure();
   if (isWalking()) return toast('Finish or close the boundary walk first');
   if (t === 'places') placesHome(); else landResume();

@@ -9,9 +9,11 @@ import { rockAt } from './sources.js';
 import { estimateAt, summaryHtml as levelsHtml, profileSvg, fmtDepth } from './groundwater.js';
 import { openCompare } from './compare.js';
 import { strikesOf, showYield } from './bore.js';
-import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, boreAnalysis, reportAt, compareSites, flowAt, pumpAt, STATUS } from './bore.js';
+import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, boreAnalysis, reportAt, compareSites, flowAt, pumpAt, pointFacts, STATUS } from './bore.js';
 import { rainLost, openHarvest } from './harvest.js';
 import { lphToInch } from './pumpcalc.js';
+import { keyNumbers, gaveWater, advice, groundSvg, factHtml } from './report.js';
+import { SAY, trust, openDetails, pdfFrom } from './fullreport.js';
 import { costAt, getCostRates, openDrillCost } from './drillcost.js';
 import { sheet, toast, esc, icon, shareOrDownload, $, $$ } from './ui.js';
 import { db, uid } from './db.js';
@@ -21,7 +23,6 @@ const FT = 0.3048;
 let drawn = null, seq = 0;
 export function clearPlot() { seq++; drawn?.remove(); drawn = null; }
 
-const SAY = ['Weak chance of a good bore', 'Lower chance than usual', 'About the usual chance', 'Better chance than usual', 'Among the best chances'];
 const sizeText = a => (a.acres >= 1 ? `${n2(a.acres)} acres` : `${n2(a.cents)} cents`);
 const lakh = v => `₹${(v / 1e5).toFixed(1)} lakh`;
 const mapsUrl = p => `https://www.google.com/maps?q=${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
@@ -77,7 +78,34 @@ function draw(c, b) {
 }
 
 /* ---------- Sheet ---------- */
-const meter = s => `<div class="pl-meter">${LEVELS.map((l, i) => `<i style="background:${l.color};flex:${Math.min(100, l.upTo) - (i ? LEVELS[i - 1].upTo : 0)}"></i>`).join('')}<u style="left:${Math.min(98, Math.max(2, s))}%"></u></div>`;
+const meter = s => `<div class="pl-meter">${LEVELS.map((l, i) => `<i style="background:${l.color};flex:${Math.min(100, l.upTo) - (i ? LEVELS[i - 1].upTo : 0)}"></i>`).join('')}<u style="left:${Math.min(98, Math.max(2, s))}%"></u></div><div class="pl-ends"><span class="s">Weak</span><span class="s">Usual</span><span class="s">Best</span></div>`;
+
+/** The answer in one card: how many drilled bores near gave water, this land on the map, and the numbers to drill by. */
+function outlook(c, b, alive, lv) {
+  const { a } = c.res, best = a.best, box = $('#plOut', b), d = { lat: best.lat, lon: best.lon, title: c.name, a, village: c.village };
+  const show = (rep, own, cost) => {
+    const g = gaveWater(rep), few = g?.n < 10, big = !g ? best.score : few ? g.k : g.pct, // a share of a few bores is no percentage
+       tone = !g ? (lv >= 3 ? 'good' : lv === 2 ? 'mid' : 'low') : g.pct < 50 ? 'low' : g.pct < 75 ? 'mid' : g.km <= 5 ? 'good' : 'area';
+    box.innerHTML = `<div class="ol-top"><span class="s">Groundwater outlook</span><span class="s">${rep ? `Confidence: ${trust(rep, own).level}` : ''}</span></div>
+      <div class="ol-main"><div class="ol-n">${big}<small>${!g ? '/100' : few ? `/${g.n}` : '%'}</small></div><div><div class="ol-pill ${tone}">${g ? 'of bores near gave water' : SAY[lv]}</div>${g ? `<div class="ol-sub"><span class="s">${few ? '' : `${g.k} of ${g.n} `}within ${g.km} km</span>. <span class="s">The area’s record, not this land’s own chance.</span></div>` : ''}</div></div>
+      ${meter(best.score)}<p class="ol-sub"><b>Map score ${best.score}/100</b> · <span class="s">${SAY[lv]}</span>${a.betterThan != null ? ` · <span class="s">${a.betterThan >= 50 ? `better than ${a.betterThan}%` : `lower than ${Math.min(99, 100 - a.betterThan)}%`} of land within 1 km</span>` : ''}</p>
+      <div class="facts4">${rep === undefined ? '<p class="small muted">Reading drilled bores nearby…</p>' : keyNumbers(rep, cost).map(factHtml).join('')}</div>
+      ${rep === undefined ? '' : `<p class="ol-do">${advice(rep, a.spots.length > 1 ? 'point 1' : 'the marked point').map(t => `<span class="s">${t}</span>`).join(' ')}</p>`}
+      <div class="row ol-b"><button class="btn primary" data-a="full">${icon('doc')} View full report</button><button class="btn sq" data-a="share2" aria-label="Share">${icon('share')}</button></div>
+      <button class="btn soft" data-a="pdf">${icon('download')} Download PDF report</button>`;
+    $('[data-a="full"]', box).onclick = () => openDetails(d);
+    $('[data-a="pdf"]', box).onclick = e => pdfFrom(e.currentTarget, d);
+    $('[data-a="share2"]', box).onclick = () => $('[data-a="share"]', b).click();
+  };
+  show(undefined);
+  const r = c.res; r.facts ??= pointFacts(best.lat, best.lon).catch(() => ({ rep: null, own: [] }));
+  Promise.all([r.facts, getCostRates()]).then(([{ rep, own }, rates]) => {
+    if (!alive()) return;
+    const pr = rep?.drill ? costAt(Math.round(rep.drill / FT / 10) * 10, rates, { casingFt: rep.casing ? rep.casing / FT : undefined }).total : null;
+    show(rep, own, pr);
+    if (rep && (rep.drill || rep.sources.length)) $('#plGround', b).innerHTML = `<div class="section-title">Below this land</div><div class="gw-profile">${groundSvg(rep)}</div>`;
+  });
+}
 
 /** Your drilled bores in or within 300 m of the land: the only data that tells points this close apart. */
 const mineNear = a => getWells().filter(w => w.depthFt && !['candidate', 'recharge', 'drilling'].includes(w.status) && haversine([a.best.lat, a.best.lon], [w.lat, w.lon]) <= 300);
@@ -93,8 +121,7 @@ function fill(c, b, alive) {
   const { a } = c.res, lv = LEVELS.indexOf(a.level), best = a.best, flat = a.spread < 6;
   draw(c, b);
   $('#plMain', b).innerHTML = a.wetField ? '<p class="note warn">This land is under water in the satellite images, so there are no borewell points to suggest.</p>' : `
-    <div class="pl-verdict" style="border-color:${lv === 2 ? '#94a3b8' : a.level.color}"><b>${SAY[lv]}</b>${meter(best.score)}
-      <p>Best point <b>${best.score}/100</b>.${a.betterThan != null ? ` Better than <b>${a.betterThan}%</b> of land within 1 km.` : ''}</p></div>
+    <div class="card ol" id="plOut"></div><div id="plGround"></div>
     ${a.missing.length ? `<p class="small muted">Missing now: ${a.missing.join(', ')}. Open again later.</p>` : ''}
     ${mineHtml(a)}
     <div class="section-title">Best points by map</div>
@@ -103,6 +130,7 @@ function fill(c, b, alive) {
       <ul class="bs-r">${reasons(p, a).slice(0, 4).map(([s, t]) => `<li><b class="${s === '+' ? 'g' : s === '–' ? 'r' : ''}">${s}</b><span>${esc(t)}</span></li>`).join('')}</ul>
       <div class="row"><button class="btn small" data-walk="${i}">${icon('nav')} Save and walk there</button><button class="btn small" data-check="${i}">${icon('site')} Full check</button></div></div></div>`).join('')}
     ${a.spots.length >= 2 ? `<button class="btn" style="width:100%" data-a="cmpspots">${icon('chart')} Compare the ${a.spots.length} points</button>` : ''}`;
+  if (!a.wetField) outlook(c, b, alive, lv);
   const rec = async i => {
     const p = a.spots[i], r = { id: uid(), code: nextCode('SITE'), name: `${c.name}, point ${i + 1}`, owner: 'mine', status: 'candidate', lat: p.lat, lon: p.lon, acc: null, method: 'map',
       notes: `Borewell point ${i + 1} of ${a.spots.length}, ${p.score} out of 100:\n${reasons(p, a).map(([s, t]) => `${s} ${t}`).join('\n')}`, createdAt: Date.now(), updatedAt: Date.now() };
@@ -149,10 +177,10 @@ async function more(c, b, alive) {
     $$('[data-id]', n || document.createElement('div')).forEach(li => { li.onclick = () => showWell(li.dataset.id, { fly: true }); });
   });
 
-  r.bore ??= Promise.all([boreAnalysis({ lat: at.lat, lon: at.lon, w: null }), getCostRates()]).catch(() => null);
+  r.bore ??= Promise.all([boreAnalysis({ lat: at.lat, lon: at.lon, w: null }), getCostRates(), r.facts]).catch(() => null);
   r.bore.then(v => {
     if (!v) return put('#plBore', '<p class="hint">Not available just now.</p>');
-    const [d, rates] = v, p = d.p, cost = costAt(p.depthFt, rates, { hp: p.hp }), el = put('#plBore', `<div class="grid3"><div class="stat"><b>${fmtDepth(p.depthFt * FT)}</b><small>usual depth here</small></div><div class="stat"><b>${lakh(cost.total)}</b><small>with ${p.hp} HP motor</small></div><div class="stat"><b>${n0(d.sim.water / 1000)}k L</b><small>water a day, at ${(Math.round(lphToInch(p.yieldLph) * 2) / 2) || '½'} inch flow</small></div></div>
+    const [d, rates, f] = v, p = d.p, cost = costAt(p.depthFt, rates, { hp: p.hp, casingFt: f?.rep?.casing ? f.rep.casing / FT : undefined }), el = put('#plBore', `<div class="grid3"><div class="stat"><b>${fmtDepth(p.depthFt * FT)}</b><small>depth</small></div><div class="stat"><b>${lakh(cost.total)}</b><small>with ${p.hp} HP motor</small></div><div class="stat"><b>${n0(d.sim.water / 1000)}k L</b><small>water a day, at ${(Math.round(lphToInch(p.yieldLph) * 2) / 2) || '½'} inch flow</small></div></div>
       <p class="small muted">${esc(d.d.note || '')} Drilling ${lakh(cost.dig)}, motor and pipe ${lakh(cost.pump)}, at rough rates you can change.</p>
       <div class="row"><button class="btn" data-a="pump">${icon('chart')} Pump analysis</button><button class="btn" data-a="cost">${icon('edit')} Cost and rates</button></div>`);
     if (!el) return;

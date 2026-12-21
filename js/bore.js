@@ -1,7 +1,7 @@
 // Borewells: precise GPS marking, records, readings, photos, guide-to, new-site check.
 // Borewells are located purely by coordinates (no survey-number linkage).
 import { openCompare, boreGroup, boreGroups, crackAt } from './compare.js';
-import { openReport, openSitesCompare } from './report.js';
+import { openReport, openSitesCompare, reportAt as waterReport } from './report.js';
 import { map, fitBounds, flyTo, getLastFix, nextFix, pickOnMap, enableOverlay, isMeasuring } from './map.js';
 import { siteContext, prospectFromLandform } from './sources.js';
 import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg, fmtDepth as gwDepth, trendText } from './groundwater.js';
@@ -363,6 +363,12 @@ function yieldLphOf(w) {
   return q > 0 ? inchToLph(q) : null;
 }
 
+/** What the drilled bores say about a point: {rep (report.js reportAt), own, crack}. */
+export async function pointFacts(lat, lon, firstId) {
+  const [own, crack] = await Promise.all([ownFacts(lat, lon, firstId), crackAt(lat, lon).catch(() => null)]);
+  return { own, crack, rep: await waterReport(lat, lon, { own, crack }) };
+}
+
 /** Starting values of the pump analysis for a borewell record, a candidate site, or a planned bore at a point. */
 async function pumpInputs(w, lat, lon) {
   const e = await estimateAt(lat, lon).catch(() => null), lay = e?.deep || e;
@@ -385,14 +391,17 @@ async function pumpInputs(w, lat, lon) {
   }
   // A planned bore: depth and yield from your records within 5 km, the water level from government wells
   const others = wells.filter(x => x.depthFt && !['candidate', 'recharge'].includes(x.status) && haversine([lat, lon], [x.lat, x.lon]) <= 5000);
-  const depth = Math.round((median(others.map(x => x.depthFt)) || (w?.site?.gw?.deep?.reach ? Math.max(600, w.site.gw.deep.reach / FT * 1.5) : 600)) / 10) * 10;
-  const yl = median(others.map(yieldLphOf));
+  // and from the water report here (government test bores and yours), so every screen gives the same depth
+  const rep = (await pointFacts(lat, lon).catch(() => null))?.rep;
+  const depth = Math.round(((rep?.drill ? rep.drill / FT : null) || median(others.map(x => x.depthFt)) || 600) / 10) * 10;
+  const yl = rep?.lph?.mid > 0 ? rep.lph.mid : median(others.map(yieldLphOf)), tb = rep?.used.n || 0;
   // Cracks: those of the nearest recorded bore that has them
   const near = others.filter(x => x.status !== 'dry' && strikesOf(x).length).map(x => ({ x, d: haversine([lat, lon], [x.lat, x.lon]) })).sort((a, b) => a.d - b.d)[0];
   return {
     title: w?.code || 'planned bore', depthFt: depth, swlFt: summer ?? null, swlChoices: choices, pumpFt: depth - 40, hp: w?.motorHp || hpFor(depth), yieldLph: yl || inchToLph(1), diaIn: 6.5,
     strikes: near ? strikesOf(near.x) : [], fromNear: near ? `your record ${near.x.code}, ${fmtDist(near.d)} away` : '',
-    note: others.length ? `For a usual bore here: depth and yield from ${others.length} recorded bore${others.length > 1 ? 's' : ''} within 5 km, water level from government wells nearby.`
+    note: tb ? `For a usual bore here: depth and yield from the water report (${tb} government test bores${others.length ? ' and your bores' : ''}), water level from government wells nearby.`
+      : others.length ? `For a usual bore here: depth and yield from ${others.length} recorded bore${others.length > 1 ? 's' : ''} within 5 km, water level from government wells nearby.`
       : 'For a usual bore here: water level from government wells nearby; depth and yield are typical guesses. Record bores near you for a closer answer.',
   };
 }
@@ -455,8 +464,10 @@ export async function flowFrom() {
  */
 export async function reportAt(lat, lon, title = 'Water report', firstId = null) {
   const [profile, crack, own] = await Promise.all([profileOpts(lat, lon, firstId, title), crackAt(lat, lon).catch(() => null), ownFacts(lat, lon, firstId)]);
-  openReport(lat, lon, { title, own, crack, profile, onCompare: pn => compareNear(lat, lon, firstId, () => pn.close()) });
+  openReport(lat, lon, { title, own, crack, profile, onCompare: pn => compareNear(lat, lon, firstId, () => pn.close()), onPdf: b => pdfAt(b, { lat, lon, title: title.split(' · ')[1] || 'This spot', firstId }) });
 }
+/** The full report of a point or land as a PDF, started from a button. */
+export const pdfAt = (btn, d) => import('./fullreport.js').then(m => m.pdfFrom(btn, d));
 export async function reportHere() { const at = await placeNow(SPOT); reportAt(at.lat, at.lon, `Water report · ${at.w ? at.label : at.how === 'gps' ? 'here' : 'this spot'}`, at.w?.id); }
 
 /* ---------- Sites side by side ---------- */

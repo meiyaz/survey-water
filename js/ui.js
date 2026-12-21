@@ -35,6 +35,8 @@ export const ICONS = {
   bolt: '<path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z"/>',
   tools: '<path d="M14.5 6.5a4 4 0 0 1 5-3.9L17 5l2 2 2.4-2.5a4 4 0 0 1-5.3 5L8 17.6A2.1 2.1 0 0 1 5 14.7l8.1-8.1"/><path d="m4 4 6 6M14 14l6 6"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
+  minus: '<path d="M6 12h12"/>',
+  next: '<path d="m9 5 7 7-7 7"/>',
   site: '<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z"/><path d="M4 21h16"/>',
 };
 export const icon = (name, cls = '') => `<svg viewBox="0 0 24 24" class="i ${cls}" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -256,17 +258,20 @@ export async function copyText(text) {
   catch { toast(text, 5000); }
 }
 
+export function saveFile(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 20000);
+}
+
 export async function shareOrDownload({ title, text, url, file }) {
   try {
     if (file && navigator.canShare?.({ files: [file] })) { await navigator.share({ title, text, files: [file] }); return; }
     if (!file && navigator.share) { await navigator.share({ title, text, url }); return; }
   } catch (e) { if (e.name === 'AbortError') return; }
-  if (file) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file); a.download = file.name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  } else {
+  if (file) saveFile(file);
+  else {
     copyText([text, url].filter(Boolean).join('\n'));
   }
 }

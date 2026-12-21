@@ -97,6 +97,7 @@ export function stationStats(s, lastM) {
     const n = yrs.length, mx = yrs.reduce((t, p) => t + p[0], 0) / n, my = yrs.reduce((t, p) => t + p[1], 0) / n;
     const sxx = yrs.reduce((t, p) => t + (p[0] - mx) ** 2, 0);
     trend = sxx ? yrs.reduce((t, p) => t + (p[0] - mx) * (p[1] - my), 0) / sxx : null;
+    if (Math.abs(trend) > 3) trend = null; // no water table moves this fast year on year: a changed sensor or a pump beside it
   }
   const dug = /dug/i.test(s.type || ''), known = !!s.type; // the national (CGWB) records do not say the kind of well
   // A dug well that is dry reads (about) its own depth: the water was at least that deep.
