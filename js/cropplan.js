@@ -22,10 +22,10 @@ const CROPS = [
   ['Onion', [15, 25, 70, 40], [0.7, 1.05, 0.75], [1.2, 16]],
   ['Brinjal', [30, 40, 40, 20], [0.6, 1.05, 0.9], [1.1, 6.9]],
   ['Tapioca', [20, 40, 90, 60], [0.3, 0.8, 0.3], 'MS'],
-  ['Sugarcane', [30, 60, 180, 95], [0.4, 1.25, 0.75], [1.7, 5.9]],
-  ['Banana', null, [1.1], 'S'],
+  ['Sugarcane', [30, 50, 180, 60], [0.4, 1.25, 0.75], [1.7, 5.9]], // ratoon, tropics
+  ['Banana', null, [1.2], 'S'], // its peak all year: plants of every age stand in one field
   ['Coconut', null, null, 'MT'], // widely spaced: water goes to the palm, not the whole acre (PALM below)
-  ['Fodder grass', null, [0.95], [6.9, 6.4]],
+  ['Fodder grass', null, [1.0], [6.9, 6.4]], // Bermuda hay, average of cuttings
 ];
 // Coconut by drip, TNAU schedule: litres a palm a day (March–September, October–February), 70 palms an acre
 const PALM = m => 70 * (m >= 2 && m <= 8 ? 80 : 50);
