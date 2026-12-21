@@ -29,7 +29,7 @@ export function fillYear(v) {
 }
 
 /** The water level and pump analysis for this month and the next 11. */
-async function outlook(at) {
+export async function outlook(at) {
   const [bore, e, rain] = await Promise.all([boreAnalysis(at), estimateAt(at.lat, at.lon).catch(() => null), rainYear(at.lat, at.lon)]);
   const lay = e?.deep || e, typ = lay && fillYear(monthlyTypical(lay, e.lastM)), d = bore.d, nowM = new Date().getMonth();
   // How far this bore stands from the wells nearby, going by its own latest reading

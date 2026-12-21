@@ -31,11 +31,9 @@ const tnView = () => { const c = map.getCenter(); return inTN(c.lat, c.lng); };
 export function landHome() {
   setTab('map');
   sheet.show(`<div class="sh-head"><h2>Tap your land on the map<span class="sub">See its groundwater and the best borewell points</span></h2></div>
-    <button class="btn home-find" data-a="find">${icon('target')} Find borewell points where I stand</button>
     <div class="row tiles" style="margin-top:8px"><button class="btn primary" data-a="here">${icon('gps')} Where I stand</button>${tnView() ? `<button class="btn" data-a="search">${icon('search')} Find survey no.</button>` : ''}<button class="btn" data-a="draw">${icon('edit')} Draw it</button></div>`, 'peek');
   const b = sheet.body;
   b.querySelector('[data-a="here"]').onclick = lookupHere;
-  b.querySelector('[data-a="find"]').onclick = () => import('./locator.js').then(m => m.locateHere());
   b.querySelector('[data-a="search"]')?.addEventListener('click', openSearch);
   b.querySelector('[data-a="draw"]').onclick = () => drawField(openField, 'Analyse this land');
 }

@@ -1,7 +1,7 @@
 // The Tools menu: every calculator and planner in one list, opened from the Tools tab.
 // The water tools ask nothing: each finds its own place (placeNow in bore.js) and opens on its result.
 import { popover, esc, icon, $$ } from './ui.js';
-import { placeNow, checkSite, reportHere, compareHere, flowFrom, pumpFrom, waterTodayFrom, lowWaterFrom, sizingFrom, costHere } from './bore.js';
+import { placeNow, checkSite, reportHere, compareHere, flowFrom, pumpFrom, waterTodayFrom, lowWaterFrom, cropPlanFrom, sizingFrom, costHere } from './bore.js';
 import { savedHere } from './bestspot.js';
 import { openField, lookup } from './land.js';
 import { startDrillLog } from './drilllog.js';
@@ -19,6 +19,7 @@ async function analyseHere() {
 const tools = () => [
   ['Run the motor', [
     ['rain', 'Water today', 'Rain or motor? What each crop needs today', waterTodayFrom],
+    ['leaf', 'Crop planner', 'Which crops, how many acres and when to sow', cropPlanFrom],
     ['drop', 'Low-water warning', 'What the bore will give in the next 12 months', lowWaterFrom],
     ['well', 'Pump analysis', 'Running hours, water a day, acres and motor size', pumpFrom],
     ['bolt', 'Pipe, cable & solar', 'Right sizes for this bore and motor', sizingFrom],
