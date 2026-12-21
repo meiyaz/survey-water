@@ -1,6 +1,6 @@
 // The Tools menu: every calculator and planner in one list, opened from the Tools tab.
 // The water tools ask nothing: each finds its own place (placeNow in bore.js) and opens on its result.
-import { popover, esc, icon, $$ } from './ui.js';
+import { popover, esc, icon, $$, rise } from './ui.js';
 import { placeNow, checkSite, reportHere, compareHere, flowFrom, pumpFrom, waterTodayFrom, lowWaterFrom, cropPlanFrom, sizingFrom, costHere } from './bore.js';
 import { savedHere } from './bestspot.js';
 import { openField, lookup } from './land.js';
@@ -27,7 +27,7 @@ const tools = () => [
   ], 'blue'],
   ['Find the place', [
     ['target', 'Borewell point locator', 'Scans your land for new points to drill and walks you to them', locateHere],
-    ['doc', 'Water report', 'Where water comes in and stands, drill depth, yield, salt', reportHere],
+    ['doc', 'Bore guide', 'Where water comes in and stands, drill depth, yield, salt', reportHere],
     ['chart', 'Compare sites', 'Your sites and bores side by side', compareHere],
     ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', analyseHere],
     ['target', 'Check one site', 'Rates a single point for a new bore', checkSite],
@@ -52,6 +52,6 @@ export function openTools(was = 'map') {
   document.body.classList.add('tools-on');
   const p = popover(`<h2>Tools</h2><p class="tp-s">For your land and your bores</p>${TOOLS.map(([head, list, tint]) => `<div class="section-title">${esc(head)}</div><div class="tool-grid">${list.map(t => `<button class="tool" data-t="${flat.indexOf(t)}"><span class="tint ${tint}">${icon(t[0])}</span><b class="s">${esc(t[1])}</b><span class="s">${esc(t[2])}</span></button>`).join('')}</div>`).join('')}`,
     { onClose: () => { document.body.classList.remove('tools-on'); setTab(was); } });
-  p.el.classList.add('tools-pop'); open = p;
+  p.el.classList.add('tools-pop'); open = p; rise($$('.tool', p.el), 22);
   $$('[data-t]', p.el).forEach(b => { b.onclick = () => { p.close(); setTimeout(flat[+b.dataset.t][3], 60); }; });
 }

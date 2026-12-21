@@ -138,6 +138,44 @@ export const sheet = {
   },
 };
 
+/* ---------- Movement (left out where the phone asks for less of it) ---------- */
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Brings elements in one after another. */
+export function rise(els, step = 45) {
+  if (calm() || document.hidden) return;
+  [...els].slice(0, 16).forEach((n, i) => n.animate?.([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: i * step, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }));
+}
+/** Inside `el`, what replaces a "loading" line comes in with `rise`. */
+function watchFill(el) {
+  const is = n => n.classList?.contains('loading');
+  new MutationObserver(list => {
+    const m = list.find(x => [...x.removedNodes].some(is));
+    if (m && m.target.isConnected && ![...m.target.children].some(is)) rise(m.target.children);
+  }).observe(el, { childList: true, subtree: true });
+}
+/** Takes a layer off the screen, sliding it away first. */
+function leave(el) {
+  if (calm() || document.hidden || el.classList.contains('tools-pop')) { el.remove(); return; }
+  el.classList.add('leaving'); setTimeout(() => el.remove(), 170);
+}
+/** Runs the ground drawing's movement once it is on screen: the bore goes down, then water comes in. */
+export function playSeen(root) {
+  const svg = root && $('svg.ground', root);
+  if (!svg || calm() || !('IntersectionObserver' in window)) return;
+  svg.classList.add('wait');
+  const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); svg.classList.replace('wait', 'play'); } }, { threshold: 0.2 });
+  io.observe(svg);
+}
+/** Counts a number up from 0 to `to`. */
+export function countUp(el, to) {
+  if (!el || !to || calm() || document.hidden) return;
+  const t0 = performance.now(), D = 650, put = v => { el.textContent = Math.round(v); };
+  put(0);
+  const step = t => { const k = Math.min(1, Math.max(0, (t - t0) / D)); put(to * (1 - (1 - k) ** 3)); if (k < 1 && el.isConnected) requestAnimationFrame(step); };
+  requestAnimationFrame(step); setTimeout(() => put(to), D + 150);
+}
+watchFill(sheet.body ?? $('#sheetBody'));
+
 /* ---------- Back-button aware layers (panels, popovers) ---------- */
 // One "guard" history entry sits on top while any layer is open, so the phone's Back button
 // closes the top layer instead of leaving the app. The guard never stacks up, so history can't drift.
@@ -186,13 +224,13 @@ export function panel({ title, body = '', foot = '', onClose } = {}) {
   el.innerHTML = `<div class="panel-head"><button class="icon-btn" data-act="close" aria-label="Back">${icon('back')}</button><h3>${esc(title)}</h3></div>
     <div class="panel-body">${body}</div>${foot ? `<div class="panel-foot">${foot}</div>` : ''}`;
   document.body.appendChild(el);
-  hydrateIcons(el);
+  hydrateIcons(el); watchFill(el);
   let closed = false;
   const layer = {
     el, body: $('.panel-body', el), foot: $('.panel-foot', el),
     close(fromPop) {
       if (closed) return; closed = true;
-      el.remove(); popLayer(layer, fromPop); onClose?.();
+      leave(el); popLayer(layer, fromPop); onClose?.();
     },
   };
   $('[data-act="close"]', el).onclick = () => layer.close();
@@ -229,7 +267,7 @@ export function popover(html, { onClose } = {}) {
     el,
     close(fromPop) {
       if (closed) return; closed = true;
-      el.remove(); ov.hidden = true; ov.onclick = null; popLayer(layer, fromPop); onClose?.();
+      leave(el); ov.hidden = true; ov.onclick = null; popLayer(layer, fromPop); onClose?.();
     },
   };
   ov.onclick = () => layer.close();

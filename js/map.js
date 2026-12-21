@@ -2,7 +2,7 @@
 import { TNGIS_WMS, BHUVAN_WMS, LYR, GWP_LEGEND } from './sources.js';
 import { getSettings, saveSettings } from './db.js';
 import { sheet, popover, toast, esc, $, icon, banner, backLayer } from './ui.js';
-import { watch, geoErrorText, quality } from './gps.js';
+import { watch, roughFix, geoErrorText, quality } from './gps.js';
 import { haversine, fmtDist, makeLocal, ringAreaXY, areaUnits, n2, n0 } from './geo.js';
 import { gwLayer, gwLegendHtml } from './groundwater.js';
 import { gwMapLayer, fieldLegend } from './gwmap.js';
@@ -198,7 +198,7 @@ export function flyTo(latlng, zoom = 18) {
 
 /* ---------- My location ---------- */
 let meMarker, meCircle, stopWatch, follow = false, lastFix = null;
-const fixListeners = new Set();
+const fixListeners = new Set(), failListeners = new Set();
 export const getLastFix = () => lastFix;
 export function onFix(fn) { fixListeners.add(fn); return () => fixListeners.delete(fn); }
 
@@ -211,31 +211,45 @@ export function startLocating({ center = true } = {}) {
     if (lastFix) flyTo([lastFix.lat, lastFix.lon], Math.max(map.getZoom(), 17));
     return;
   }
-  btn.classList.add('active');
-  let first = center;
-  stopWatch = watch(f => {
-    lastFix = f;
+  btn.classList.add('active', 'finding');
+  let first = center, exact = false;
+  const place = f => {
     const ll = [f.lat, f.lon];
     if (!meMarker) {
       meCircle = L.circle(ll, { radius: f.acc, color: '#1a73e8', weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
       meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [0, 0] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
     } else { meMarker.setLatLng(ll); meCircle.setLatLng(ll).setRadius(f.acc); }
+    return ll;
+  };
+  // Go to the rough position at once; only the GPS itself counts as a fix for the tools
+  roughFix(f => { if (stopWatch && !exact) { const ll = place(f); if (first) flyTo(ll, f.acc > 300 ? 14 : 17); } });
+  stopWatch = watch(f => {
+    lastFix = f;
+    const ll = place(f);
+    if (!exact) { exact = true; btn.classList.remove('finding'); }
     if (first) { first = false; flyTo(ll, 18); toast(`Location ±${Math.round(f.acc)} m (${quality(f.acc).label})`); }
     else if (follow) map.panTo(ll, { animate: true });
     fixListeners.forEach(fn => fn(f));
-  }, e => { toast(geoErrorText(e), 4500); stopLocating(); });
+  }, e => { toast(geoErrorText(e), 4500); stopLocating(); failListeners.forEach(fn => fn(e)); });
 }
 export function stopLocating() {
   stopWatch?.(); stopWatch = null; follow = false;
-  $('#locateBtn').classList.remove('active', 'following');
+  $('#locateBtn').classList.remove('active', 'following', 'finding');
   if (meMarker) { map.removeLayer(meMarker); map.removeLayer(meCircle); meMarker = meCircle = null; }
 }
-/** Resolve with the next GPS fix (starts locating if needed). */
-export function nextFix(timeoutMs = 30000) {
+/** Where the phone is (starts locating if needed): the first fix good to 20 m, or the best one 3 s after the first. */
+export function nextFix(timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
-    if (lastFix && Date.now() - lastFix.t < 5000) return resolve(lastFix);
-    const off = onFix(f => { off(); clearTimeout(t); resolve(f); });
-    const t = setTimeout(() => { off(); reject(new Error('GPS is taking too long. Move to open sky and try again.')); }, timeoutMs);
+    if (lastFix && Date.now() - lastFix.t < 10000 && lastFix.acc <= 20) return resolve(lastFix);
+    let best = null, soon;
+    const end = err => {
+      off(); failListeners.delete(fail); clearTimeout(t); clearTimeout(soon);
+      if (best) resolve(best); else reject(err);
+    };
+    const fail = e => end(new Error(geoErrorText(e)));
+    const off = onFix(f => { if (!best || f.acc < best.acc) best = f; if (best.acc <= 20) end(); else soon ??= setTimeout(end, 3000); });
+    failListeners.add(fail);
+    const t = setTimeout(() => end(new Error('GPS is taking too long. Move to open sky and try again.')), timeoutMs);
     if (!stopWatch) startLocating({ center: false });
   });
 }

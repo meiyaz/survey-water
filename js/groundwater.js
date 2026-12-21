@@ -200,10 +200,10 @@ export async function showStation(s) {
         <dt>Lat, Lon</dt><dd class="mono">${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</dd>
       </dl>
       <p class="note">Depth to water in this government well. After rains and summer: its usual levels in the last 3 years. Source: CGWB or the state, via NWDP.</p>`,
-    foot: `<button class="btn" data-a="maps">${icon('pin')} Google Maps</button><button class="btn water" data-a="profile">${icon('doc')} Water report here</button>`,
+    foot: `<button class="btn" data-a="maps">${icon('pin')} Google Maps</button><button class="btn water" data-a="profile">${icon('doc')} Bore guide here</button>`,
   });
   $('[data-a="maps"]', pn.el).onclick = () => window.open(`https://www.google.com/maps?q=${s.lat},${s.lon}`, '_blank');
-  $('[data-a="profile"]', pn.el).onclick = () => import('./bore.js').then(b => b.reportAt(s.lat, s.lon, `Water report · ${s.name || s.code}`));
+  $('[data-a="profile"]', pn.el).onclick = () => import('./bore.js').then(b => b.reportAt(s.lat, s.lon, `Bore guide · ${s.name || s.code}`));
 }
 
 function chartSvg(s) {
@@ -699,14 +699,14 @@ export async function profileInto(box, lat, lon, { bores: recs = [], onRecord, o
     ${e.deep ? wellsList('Government borewells used', e.deep.picks) : ''}
     ${e.dryDug ? `<p class="note">${e.dryDug} nearby dug well${e.dryDug > 1 ? 's' : ''} went dry in the last 3 years, so the summer level was at least that deep there.</p>` : ''}
     ${fold ? `<button class="btn" style="width:100%" data-a="map">${icon('layers')} Govt wells on map</button>` : ''}`;
-  box.innerHTML = `${summaryHtml(e)}
-    <div class="gw-depthsel"><span>Show to</span><div class="seg" data-g="depth">${DEPTH_CHOICES[unit].map(v => `<button data-v="${v}" class="${isOn(v) ? 'on' : ''}">${v || 'Auto'}</button>`).join('')}</div><span>${unit}</span></div>
+  const picture = `<div class="gw-depthsel"><span>Show to</span><div class="seg" data-g="depth">${DEPTH_CHOICES[unit].map(v => `<button data-v="${v}" class="${isOn(v) ? 'on' : ''}">${v || 'Auto'}</button>`).join('')}</div><span>${unit}</span></div>
     <div class="gw-depthsel"><span>Scale</span><div class="seg" data-g="scale">${[['true', 'True depth'], ['stretch', 'Stretch top']].map(([v, l]) => `<button data-v="${v}" class="${scaleMode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     <div class="gw-profile tappable">${svg}</div>
     <div class="gw-readout"><div class="gw-ro-text"><span class="muted">Tap the drawing to read the exact depth at any point.</span></div>
-      <div class="gw-ro-btns" hidden><button class="btn small" data-a="up" aria-label="Shallower">▲</button><button class="btn small" data-a="down" aria-label="Deeper">▼</button></div></div>
-    ${fold ? `<details class="more"><summary>Levels by month, wells used</summary>${details}</details>` : `${details}
-    <p class="note warn">This shows where water <b>stands</b>, not where a bore strikes it. For that, open the <b>Water report</b>.</p>`}`;
+      <div class="gw-ro-btns" hidden><button class="btn small" data-a="up" aria-label="Shallower">▲</button><button class="btn small" data-a="down" aria-label="Deeper">▼</button></div></div>`;
+  box.innerHTML = `${summaryHtml(e)}
+    ${fold ? `<details class="more"><summary>Levels by month, wells used</summary>${picture}${details}</details>` : `${picture}${details}
+    <p class="note warn">This shows where water <b>stands</b>, not where a bore strikes it. For that, open the <b>Bore guide</b>.</p>`}`;
 
   // Tap-to-read: a cursor line on the drawing and what that depth means
   const gp = $('.gw-profile', box), ro = $('.gw-ro-text', box), roBtns = $('.gw-ro-btns', box);

@@ -3,7 +3,7 @@
 // What a crop takes each day: crop factor (FAO-56 tables 11 and 12: stage lengths, Kc at start, middle and end) ×
 // usual crop water use (ET0) of the month here, less the usual rain the soil keeps (FAO effective rain), by drip
 // (paddy by flooding, with water lost into the ground). Acres: the bore's water in each month of the season over what
-// one acre takes then; the tightest month sets the answer. Salt: the bore's own TDS or taste, else the water report's
+// one acre takes then; the tightest month sets the answer. Salt: the bore's own TDS or taste, else the bore guide's
 // estimate, against FAO-29 salt tolerance (soil salt taken as 1.5 × water salt, the FAO rule for usual leaching).
 import { resultPanel, esc, $$ } from './ui.js';
 import { outlook } from './lowwater.js';

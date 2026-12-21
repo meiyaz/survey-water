@@ -64,7 +64,7 @@ export function onLandMapClick(e) {
 }
 
 async function lookupHere() {
-  sheet.show(`<div class="loading"><span class="spinner"></span> Getting your GPS position…</div>`, 'peek');
+  sheet.show(`<div class="loading"><span class="spinner ping"></span> Getting your GPS position…</div>`, 'peek');
   try {
     const f = await nextFix();
     flyTo([f.lat, f.lon], 18);

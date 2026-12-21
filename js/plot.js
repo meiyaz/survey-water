@@ -15,13 +15,21 @@ import { lphToInch } from './pumpcalc.js';
 import { keyNumbers, gaveWater, advice, groundSvg, factHtml } from './report.js';
 import { SAY, trust, openDetails, pdfFrom } from './fullreport.js';
 import { costAt, getCostRates, openDrillCost } from './drillcost.js';
-import { sheet, toast, esc, icon, shareOrDownload, $, $$ } from './ui.js';
+import { sheet, toast, esc, icon, shareOrDownload, playSeen, countUp, $, $$ } from './ui.js';
 import { db, uid } from './db.js';
 import { areaUnits, measurePolygon, fmtDist, n0, n2, haversine } from './geo.js';
 
 const FT = 0.3048;
-let drawn = null, seq = 0;
-export function clearPlot() { seq++; drawn?.remove(); drawn = null; }
+let drawn = null, scan = null, seq = 0;
+export function clearPlot() { seq++; drawn?.remove(); drawn = null; endScan(); }
+/** A line running round the land while its images are read. */
+function startScan(geometry) {
+  endScan();
+  const renderer = L.svg();
+  scan = L.layerGroup([L.geoJSON(geometry, { interactive: false, renderer, style: { className: 'scan-line', color: '#fff', weight: 4, fill: false } })]).addTo(map);
+  scan.on('remove', () => renderer.remove());
+}
+function endScan() { scan?.remove(); scan = null; }
 
 const sizeText = a => (a.acres >= 1 ? `${n2(a.acres)} acres` : `${n2(a.cents)} cents`);
 const lakh = v => `₹${(v / 1e5).toFixed(1)} lakh`;
@@ -49,8 +57,10 @@ export function showPlot(c, on, state = 'half') {
   if (c.res) { fill(c, b, alive); return; }
   drawn?.remove(); drawn = null;
   const go = async () => {
+    startScan(c.geometry);
     try { c.res = { a: await analyse(c.geometry) }; } catch (err) {
       if (!alive()) return;
+      endScan();
       $('#plMain', b).innerHTML = `<p class="note warn">Could not analyse this land: ${esc(navigator.onLine ? err.message : 'this needs internet the first time for an area')}.</p><button class="btn primary" style="width:100%" data-a="again">Try again</button>`;
       $('[data-a="again"]', b).onclick = () => { $('#plMain', b).innerHTML = '<div class="loading"><span class="spinner"></span> Trying again…</div>'; go(); };
       return;
@@ -63,7 +73,7 @@ export function showPlot(c, on, state = 'half') {
 /* ---------- On the map ---------- */
 function draw(c, b) {
   const { a } = c.res;
-  drawn?.remove();
+  drawn?.remove(); endScan();
   drawn = L.layerGroup().addTo(map);
   const renderer = L.canvas({ padding: 0.3 }), h = a.step / 2;
   for (const p of a.P) {
@@ -71,7 +81,7 @@ function draw(c, b) {
     const [w, s] = a.loc.inv(p.x - h, p.y - h), [e, n] = a.loc.inv(p.x + h, p.y + h);
     L.rectangle([[s, w], [n, e]], { renderer, stroke: false, fillColor: levelOf(p.score).color, fillOpacity: 0.6, interactive: false }).addTo(drawn);
   }
-  a.spots.forEach((p, i) => L.marker([p.lat, p.lon], { zIndexOffset: 900 - i, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="bs-pin">${i + 1}</div>` }) })
+  a.spots.forEach((p, i) => L.marker([p.lat, p.lon], { zIndexOffset: 900 - i, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="bs-pin drop" style="animation-delay:${i * 130}ms">${i + 1}</div>` }) })
     .on('click', e => { L.DomEvent.stopPropagation(e); const el = $(`[data-spot="${i}"]`, sheet.body); if (el) { if (sheet.state === 'peek') sheet.set('half'); el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } }).addTo(drawn));
   fitBounds(L.geoJSON(c.geometry).getBounds(), 18);
   void b;
@@ -87,12 +97,14 @@ function outlook(c, b, alive, lv) {
     const g = gaveWater(rep), few = g?.n < 10, big = !g ? best.score : few ? g.k : g.pct, // a share of a few bores is no percentage
        tone = !g ? (lv >= 3 ? 'good' : lv === 2 ? 'mid' : 'low') : g.pct < 50 ? 'low' : g.pct < 75 ? 'mid' : g.km <= 5 ? 'good' : 'area';
     box.innerHTML = `<div class="ol-top"><span class="s">Groundwater outlook</span><span class="s">${rep ? `Confidence: ${trust(rep, own).level}` : ''}</span></div>
-      <div class="ol-main"><div class="ol-n">${big}<small>${!g ? '/100' : few ? `/${g.n}` : '%'}</small></div><div><div class="ol-pill ${tone}">${g ? 'of bores near gave water' : SAY[lv]}</div>${g ? `<div class="ol-sub"><span class="s">${few ? '' : `${g.k} of ${g.n} `}within ${g.km} km</span>. <span class="s">The area’s record, not this land’s own chance.</span></div>` : ''}</div></div>
+      <div class="ol-main"><div class="ol-n"><span translate="no">${big}</span><small>${!g ? '/100' : few ? `/${g.n}` : '%'}</small></div><div><div class="ol-pill ${tone}">${g ? 'of bores near gave water' : SAY[lv]}</div>${g ? `<div class="ol-sub"><span class="s">${few ? '' : `${g.k} of ${g.n} `}within ${g.km} km</span>. <span class="s">The area’s record, not this land’s own chance.</span></div>` : ''}</div></div>
       ${meter(best.score)}<p class="ol-sub"><b>Map score ${best.score}/100</b> · <span class="s">${SAY[lv]}</span>${a.betterThan != null ? ` · <span class="s">${a.betterThan >= 50 ? `better than ${a.betterThan}%` : `lower than ${Math.min(99, 100 - a.betterThan)}%`} of land within 1 km</span>` : ''}</p>
       <div class="facts4">${rep === undefined ? '<p class="small muted">Reading drilled bores nearby…</p>' : keyNumbers(rep, cost).map(factHtml).join('')}</div>
       ${rep === undefined ? '' : `<p class="ol-do">${advice(rep, a.spots.length > 1 ? 'point 1' : 'the marked point').map(t => `<span class="s">${t}</span>`).join(' ')}</p>`}
       <div class="row ol-b"><button class="btn primary" data-a="full">${icon('doc')} View full report</button><button class="btn sq" data-a="share2" aria-label="Share">${icon('share')}</button></div>
       <button class="btn soft" data-a="pdf">${icon('download')} Download PDF report</button>`;
+    countUp($('.ol-n span', box), big);
+    if (rep !== undefined) box.classList.add('seen');
     $('[data-a="full"]', box).onclick = () => openDetails(d);
     $('[data-a="pdf"]', box).onclick = e => pdfFrom(e.currentTarget, d);
     $('[data-a="share2"]', box).onclick = () => $('[data-a="share"]', b).click();
@@ -104,6 +116,7 @@ function outlook(c, b, alive, lv) {
     const pr = rep?.drill ? costAt(Math.round(rep.drill / FT / 10) * 10, rates, { casingFt: rep.casing ? rep.casing / FT : undefined }).total : null;
     show(rep, own, pr);
     if (rep && (rep.drill || rep.sources.length)) $('#plGround', b).innerHTML = `<div class="section-title">Below this land</div><div class="gw-profile">${groundSvg(rep)}</div>`;
+    playSeen($('#plGround', b));
   });
 }
 
@@ -164,12 +177,13 @@ async function more(c, b, alive) {
     const show = i => { const el = put('#plGeo', geoHtml(a.spots, i, g, esc)); if (el) $$('[data-geo]', el).forEach(x => { x.onclick = () => show(+x.dataset.geo); }); };
     show(0);
   });
-  Promise.all([r.gw, r.recs]).then(([gw, recs]) => {
+  Promise.all([r.gw, r.recs, r.facts]).then(([gw, recs, f]) => {
+    const pic = !(f?.rep && (f.rep.drill || f.rep.sources.length)); // one drawing of the ground is enough
     const el = put('#plDeep', gw ? `${levelsHtml(gw)}
-      <div class="gw-profile">${profileSvg(gw, recs)}</div><div class="row"><button class="btn water" data-a="report">${icon('doc')} Water report</button><button class="btn" data-a="flow">${icon('nav')} Water flow map</button></div>`
+      ${pic ? `<div class="gw-profile">${profileSvg(gw, recs)}</div>` : ''}<div class="row"><button class="btn water" data-a="report">${icon('doc')} Bore guide</button><button class="btn" data-a="flow">${icon('nav')} Water flow map</button></div>`
       : `<p class="hint">No government water-level well with recent readings within 15 km.</p><button class="btn" style="width:100%" data-a="flow">${icon('nav')} Water flow map</button>`);
     if (!el) return;
-    $('[data-a="report"]', el)?.addEventListener('click', () => reportAt(at.lat, at.lon, `Water report · ${c.name}`));
+    $('[data-a="report"]', el)?.addEventListener('click', () => reportAt(at.lat, at.lon, `Bore guide · ${c.name}`));
     $('[data-a="flow"]', el).onclick = () => flowAt(at.lat, at.lon, c.name, c.again);
     const near = recs.filter(x => x.dist <= 5000).slice(0, 5), mine = getWells();
     const n = put('#plNear', near.length ? `<ul class="list">${near.map(x => `<li data-id="${esc(x.id)}"><span class="swatch" style="background:${x.color}"></span><div class="grow"><div class="t">${esc(x.code)}${x.name ? ` · ${esc(x.name)}` : ''}</div><div class="s">${(STATUS[mine.find(w => w.id === x.id)?.status] || STATUS.working).label} · ${fmtDepth(x.depth)} deep</div></div><div class="r">${fmtDist(x.dist)}</div></li>`).join('')}</ul>`

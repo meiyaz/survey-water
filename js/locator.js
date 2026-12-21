@@ -1,7 +1,7 @@
 // Borewell point locator. Scan mode (Tools): scores your land all over (bestspot.js analyse: summer green and the map,
 // streams and tanks, spacing from your bores, dry and salty bores of yours nearby), lets the radar sweep reveal the
 // scores as a colour map, and walks you to the three best new points: beeps quicken as you close in, a chime and a buzz
-// when you are on it, then Mark this point averages the GPS for 20 s and saves the spot as a site.
+// when you are on it, then Mark this point takes a few GPS readings and saves the spot as a site.
 // Find-it mode (a saved site or bore): the same radar walks you to that point.
 // The phone does not sense water: the points come from the maps and your bores, for the surveyor to test.
 import { panel, esc, icon, $, $$, toast, vibrate } from './ui.js';
@@ -171,7 +171,7 @@ export async function openLocator({ target = null, scan = false } = {}) {
   $('[data-a="pin"]', el).onclick = () => {
     const box = $('#lcPin', el), it = cur;
     box.hidden = false; box.innerHTML = '<p>Hold the phone still at chest height…</p><button class="btn small" data-a="pstop">Stop</button>';
-    pinning = captureAveraged({ seconds: 20, maxAcc: 25, onUpdate: s => { pinProg = Math.min(1, s.elapsed / s.seconds); } });
+    pinning = captureAveraged({ maxAcc: 25, onUpdate: s => { pinProg = Math.min(1, s.elapsed / s.seconds); } });
     $('[data-a="pstop"]', box).onclick = () => pinning?.stop(true);
     refresh(true);
     pinning.done.then(async r => {

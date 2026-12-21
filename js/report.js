@@ -1,9 +1,9 @@
-// Water report for one point: the depths where water is likely to come in (Water 1, 2, 3), how deep to drill,
+// Bore guide for one point: the depths where water is likely to come in (Water 1, 2, 3), how deep to drill,
 // casing, yield, salt and rock. Built from what was actually drilled: CGWB test borewells across India (where each
 // struck water, its yield and salt; India-WRIS), groundwater quality stations (NWDP), and your own bores nearby,
 // with the crack your bores share (compare.js) counted most.
 // Data: data/bh/, one file per 1-degree square, built by tools/build_logs.py.
-import { panel, esc, icon, $, $$, toast, shareOrDownload } from './ui.js';
+import { panel, esc, icon, $, $$, toast, shareOrDownload, playSeen } from './ui.js';
 import { haversine, fmtDist } from './geo.js';
 import { estimateAt, profileInto } from './groundwater.js';
 import { svgToPng } from './sketch.js';
@@ -200,19 +200,19 @@ export function groundSvg(r, { tr = s => s, H = 440, W = 340 } = {}) {
     lab(s.d, `Water ${i + 1} · ${ftm(s.d)}`, own ? 'your record' : s.own.length ? 'your bores struck it too' : `struck in ${s.seen} of ${s.of} bores near`, '#1f55d1', 700);
     const y = Y(s.lo), hh = Math.max(6, Y(s.hi) - y);
     return `<rect x="${x0}" y="${f1(y)}" width="${x1 - x0}" height="${f1(hh)}" fill="#dbe8fb"/><rect x="${x0}" y="${f1(y)}" width="${x1 - x0}" height="${f1(hh)}" fill="url(#gWater)"/><path d="M${x0},${f1(y)} H${x1} M${x0},${f1(y + hh)} H${x1}" stroke="#1f6fd0" stroke-dasharray="4 2.5"/>`;
-  }).join('');
+  }).join('') + zones.filter(s => end && s.d <= end + 1).map(s => `<path class="g-flow" d="M${x0 + 4},${f1(Y(s.d))} H${cx - 9} M${x1 - 4},${f1(Y(s.d))} H${cx + 9}" stroke="#1d4ed8" stroke-width="3" stroke-linecap="round" stroke-dasharray=".1 7.9"/>`).join('');
   if (lvl) lab(lvl, `${h?.swl ? 'Water level' : 'Summer water level'} · ${ftm(lvl)}`, h?.swl ? 'your record' : '', '#b45309', 600);
   const summer = lvl ? `<line x1="${x0}" x2="${x1}" y1="${f1(Y(lvl))}" y2="${f1(Y(lvl))}" stroke="#b45309" stroke-width="1.6"/><path d="M${x1 - 14},${f1(Y(lvl) - 7)} h9 l-4.500,6 z" fill="#b45309"/>` : '';
   const casing = r.casing && end ? `<rect x="${cx - 6}" y="${top - 8}" width="12" height="${f1(Y(Math.min(r.casing, end)) - top + 8)}" rx="1.5" fill="#fff" stroke="#0f1b2d" stroke-width="1.6"/>` : '';
   if (casing) lab(r.casing, `Casing to ${ftm(r.casing)}`, '', '#0f1b2d', 500);
-  const pipe = end ? `<line x1="${cx}" x2="${cx}" y1="${top - 8}" y2="${f1(Y(end))}" stroke="#0f1b2d" stroke-width="4.5"/><line x1="${cx}" x2="${cx}" y1="${top - 6}" y2="${f1(Y(end))}" stroke="#fff" stroke-width="1" stroke-dasharray="3 3.5"/>${h?.depth ? `<path d="M${cx - 7},${f1(Y(end))} h14" stroke="#0f1b2d" stroke-width="4"/>` : `<circle cx="${cx}" cy="${f1(Y(end))}" r="6.5" fill="#e0962a" stroke="#fff" stroke-width="2.5"/>`}` : '';
+  const pipe = end ? `<line class="g-pipe" pathLength="1" x1="${cx}" x2="${cx}" y1="${top - 8}" y2="${f1(Y(end))}" stroke="#0f1b2d" stroke-width="4.5"/><line class="g-up" x1="${cx}" x2="${cx}" y1="${top - 6}" y2="${f1(Y(end))}" stroke="#fff" stroke-width="1" stroke-dasharray="3 3.5"/>${h?.depth ? `<path d="M${cx - 7},${f1(Y(end))} h14" stroke="#0f1b2d" stroke-width="4"/>` : `<circle cx="${cx}" cy="${f1(Y(end))}" r="6.5" fill="#e0962a" stroke="#fff" stroke-width="2.5"/>`}` : '';
   if (end) lab(end, h?.depth ? `Your bore ends · ${ftm(end)}` : `Drill to ${ftm(end)}`, '', '#0f1b2d', 700);
   // Words beside the picture, moved apart where they would touch
   labels.sort((a, b) => a.d - b.d); let y = 0;
   for (const l of labels) { l.h = l.sub ? 27 : 15; l.at = Math.max(l.y - 7, y); y = l.at + l.h; }
   y = bot + 4; for (const l of [...labels].reverse()) { l.at = Math.min(l.at, y - l.h); y = l.at; }
-  const words = labels.map(l => `<path d="M${x1 + 2},${f1(l.y)} L${x1 + 14},${f1(l.at + 7)}" stroke="${l.color}" stroke-width=".9" fill="none"/><text x="${x1 + 18}" y="${f1(l.at + 10.5)}" font-size="11" font-weight="${l.w}" fill="${l.color}">${esc(l.main)}</text>${l.sub ? `<text x="${x1 + 18}" y="${f1(l.at + 22)}" font-size="9.5" fill="#5b6675">${esc(l.sub)}</text>` : ''}`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg" font-family="Geist, Inter, system-ui, -apple-system, Segoe UI, Roboto, Noto Sans, Noto Sans Tamil, Nirmala UI, sans-serif" role="img" aria-label="Ground below this point">
+  const words = labels.map((l, i) => `<g class="g-l" style="--i:${i}"><path d="M${x1 + 2},${f1(l.y)} L${x1 + 14},${f1(l.at + 7)}" stroke="${l.color}" stroke-width=".9" fill="none"/><text x="${x1 + 18}" y="${f1(l.at + 10.5)}" font-size="11" font-weight="${l.w}" fill="${l.color}">${esc(l.main)}</text>${l.sub ? `<text x="${x1 + 18}" y="${f1(l.at + 22)}" font-size="9.5" fill="#5b6675">${esc(l.sub)}</text>` : ''}</g>`).join('');
+  return `<svg class="ground" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg" font-family="Geist, Inter, system-ui, -apple-system, Segoe UI, Roboto, Noto Sans, Noto Sans Tamil, Nirmala UI, sans-serif" role="img" aria-label="Ground below this point">
     <defs><pattern id="gSoft" width="18" height="12" patternUnits="userSpaceOnUse"><path d="M1,8 q4,-5 8,0 M10,3 q4,-5 8,0" fill="none" stroke="#c9ab98" stroke-width=".8"/></pattern>
       <pattern id="gRock" width="26" height="18" patternUnits="userSpaceOnUse"><path d="M0,.5 H26 M0,9.500 H26 M6,.5 V9.500 M19,9.500 V18" fill="none" stroke="#a4aebb" stroke-width=".8"/></pattern>
       <pattern id="gSand" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="2" cy="3" r=".9" fill="#c9a96a"/><circle cx="7" cy="8" r=".9" fill="#c9a96a"/></pattern>
@@ -221,48 +221,21 @@ export function groundSvg(r, { tr = s => s, H = 440, W = 340 } = {}) {
     ${body}${water}${summer}${casing}${pipe}<rect x="${x0}" y="${top}" width="${x1 - x0}" height="${f1(bot - top)}" fill="none" stroke="#b8c0ca" stroke-width=".8"/>${words}</svg>`;
 }
 
-/** Depth drawing: water chance down the left, the bores used side by side on the right, deepest first rows match. */
-export function reportSvg(r, { title = '' } = {}) {
-  const W = 360, top = title ? 74 : 30, H = top + 430, bot = 26, ph = H - top - bot;
-  const dmax = Math.max(r.maxD, ...(r.bores.map(b => b.depth || 0))) * 1.02;
-  const Y = d => top + (Math.min(d, dmax) / dmax) * ph, f1 = v => v.toFixed(1);
-  const cw = 88, cx = 40, peak = Math.max(1e-9, ...r.dens);
-  // Chance curve
-  let path = `M${cx},${top}`;
-  r.dens.forEach((v, i) => { if (i % 2 === 0) path += ` L${f1(cx + (v / peak) * cw)},${f1(Y(i))}`; });
-  path += ` L${cx},${f1(Y(r.maxD))} Z`;
-  const bands = r.sources.map((s, i) => `<rect x="${cx}" y="${f1(Y(s.lo))}" width="${cw}" height="${f1(Math.max(3, Y(s.hi) - Y(s.lo)))}" fill="#0369a1" fill-opacity=".18"/>
-    <line x1="${cx}" x2="${cx + cw}" y1="${f1(Y(s.d))}" y2="${f1(Y(s.d))}" stroke="#0369a1" stroke-width="1.6"/>
-    <circle cx="${cx + cw - 9}" cy="${f1(Y(s.d))}" r="8" fill="#0369a1"/><text x="${cx + cw - 9}" y="${f1(Y(s.d) + 4)}" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">${i + 1}</text>
-    <text x="${cx + 4}" y="${f1(Y(s.d) - 4)}" font-size="10" font-weight="700" fill="#0c4a6e">${ftm(s.d)}</text>`).join('');
-  // Depth axis
-  const step = [50, 100, 200].find(s => dmax / FT / s <= 9) || 200, ticks = [];
-  for (let v = 0; v * FT <= dmax; v += step) ticks.push(`<line x1="${cx - 4}" x2="${W - 4}" y1="${f1(Y(v * FT))}" y2="${f1(Y(v * FT))}" stroke="#0f172a" stroke-opacity=".08"/><text x="${cx - 6}" y="${f1(Y(v * FT) + 3.5)}" font-size="9.5" text-anchor="end" fill="#64748b">${v}</text>`);
-  const drill = r.drill ? `<line x1="${cx}" x2="${W - 4}" y1="${f1(Y(r.drill))}" y2="${f1(Y(r.drill))}" stroke="#b91c1c" stroke-width="1.4" stroke-dasharray="5 3"/><text x="${cx + 4}" y="${f1(Y(r.drill) + 12)}" font-size="9.5" font-weight="700" fill="#b91c1c">Drill to ${ftm(r.drill)}</text>` : '';
-  const summer = r.summer ? `<line x1="${cx}" x2="${cx + cw}" y1="${f1(Y(r.summer))}" y2="${f1(Y(r.summer))}" stroke="#c2410c" stroke-width="1.2"/><text x="${cx + 4}" y="${f1(Y(r.summer) - 3)}" font-size="9" fill="#c2410c">summer level</text>` : '';
-  // Bores side by side
-  const bs = r.bores.slice(0, 8), x0 = cx + cw + 22, gap = Math.min(28, (W - 8 - x0) / Math.max(1, bs.length));
-  const cols = bs.map((b, i) => {
-    const x = x0 + i * gap + gap / 2, yb = Y(b.depth || 0), c = b.own ? '#15803d' : '#475569';
-    const hard = b.hard ? `<rect x="${f1(x - 4)}" y="${top}" width="8" height="${f1(Y(b.hard) - top)}" fill="#d6b98a"/>` : '';
-    const strikes = b.z.filter(d => d <= dmax).map(d => `<rect x="${f1(x - 7)}" y="${f1(Y(d) - 2)}" width="14" height="4" rx="1.5" fill="#0284c7"/>`).join('');
-    const dist = b.dist >= 1000 ? `${(b.dist / 1000).toFixed(b.dist < 9500 ? 1 : 0)}k` : `${Math.round(b.dist)}m`;
-    return `${b.depth ? `<rect x="${f1(x - 4)}" y="${top}" width="8" height="${f1(yb - top)}" fill="#e5e7eb" stroke="${c}" stroke-width="1"/>` : ''}${hard}${strikes}
-      <text x="${f1(x)}" y="${top - 6}" font-size="8.5" text-anchor="middle" fill="${c}" font-weight="600">${b.own ? esc(b.code).slice(0, 5) : dist}</text>
-      ${b.lph != null ? `<text x="${f1(x)}" y="${H - bot + 12}" font-size="8.5" text-anchor="middle" fill="${b.lph < 500 ? '#b91c1c' : '#0c4a6e'}">${b.lph < 500 ? 'dry' : lphTxt(b.lph)}</text>` : ''}`;
-  }).join('');
-  const head = title ? `<text x="8" y="20" font-size="14" font-weight="700" fill="#0f172a">${esc(title)}</text>
-    <text x="8" y="38" font-size="11" fill="#0f172a">${r.sources.map((s, i) => `Water ${i + 1}: ${ftm(s.d)}`).join(' · ') || 'No clear water depth'}</text>
-    <text x="8" y="54" font-size="11" fill="#0f172a">${[r.drill && `Drill ${ftm(r.drill)}`, r.lph && `${lphTxt(r.lph.mid)} L/h`, r.salt && `${r.salt[1]} (EC ${Math.round(r.ec)})`, r.casing && `Casing ${ftm(r.casing)}`].filter(Boolean).join(' · ')}</text>` : '';
-  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" role="img" aria-label="Water depths: ${esc(r.sources.map(s => ftm(s.d)).join(', '))}">
-    <rect width="${W}" height="${H}" fill="#fff"/>${head}
-    <text x="${cx - 6}" y="${top - 6}" font-size="9.5" text-anchor="end" fill="#64748b">ft</text>
-    <text x="${cx + cw / 2}" y="${top - 6}" font-size="9.5" text-anchor="middle" fill="#0c4a6e" font-weight="700">Water chance</text>
-    ${ticks.join('')}<path d="${path}" fill="#bae6fd" stroke="#0284c7" stroke-width="1"/>${bands}${summer}
-    <line x1="${x0 - 8}" x2="${x0 - 8}" y1="${top - 14}" y2="${H - bot}" stroke="#cbd5e1"/>
-    ${cols}${drill}
-    <text x="${x0}" y="${H - 4}" font-size="8.5" fill="#64748b">Bores used: top = distance, bottom = L/h, blue = water</text>
-  </svg>`;
+const SHARE_H = 514;
+/** The picture to share: a title, the numbers in two lines, and the ground drawing. */
+function shareSvg(r, title) {
+  const line = (y, t, size = 11, w = 400) => `<text x="8" y="${y}" font-size="${size}" font-weight="${w}" fill="#0f172a">${esc(t)}</text>`;
+  return `<svg viewBox="0 0 340 ${SHARE_H}" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif"><rect width="340" height="${SHARE_H}" fill="#fff"/>
+    ${line(20, title, 14, 700)}${line(38, r.sources.map((s, i) => `Water ${i + 1}: ${ftm(s.d)}`).join(' · ') || 'No clear water depth')}
+    ${line(54, [r.drill && `Drill ${ftm(r.drill)}`, r.lph && `${lphTxt(r.lph.mid)} L/h`, r.salt && `${r.salt[1]} (EC ${Math.round(r.ec)})`, r.casing && `Casing ${ftm(r.casing)}`].filter(Boolean).join(' · '))}
+    ${groundSvg(r).replace('<svg ', '<svg y="70" ')}</svg>`;
+}
+
+/** The drilled bores the numbers come from, nearest first, folded away. */
+function boresHtml(r) {
+  if (!r.bores.length) return '';
+  return `<details class="more"><summary>Bores used</summary><table class="gw-table rep"><thead><tr><th>Bore</th><th>Depth</th><th>Water at</th><th>L/h</th></tr></thead><tbody>${r.bores.slice(0, 12).map(b =>
+    `<tr><th>${b.own ? esc(b.code) : fmtDist(b.dist)}</th><td>${b.depth ? ftm(b.depth) : '–'}</td><td>${b.z.length ? `${b.z.map(d => Math.round(d / FT)).join(', ')} ft` : '–'}</td><td>${b.lph == null ? '–' : b.lph < 500 ? 'dry' : lphTxt(b.lph)}</td></tr>`).join('')}</tbody></table></details>`;
 }
 
 function tableHtml(r) {
@@ -292,7 +265,7 @@ function tableHtml(r) {
  * `own`/`crack`: see reportAt. `profile`: options for the levels part (groundwater.js profileInto).
  * `onCompare`: shows a button that compares this point with sites nearby.
  */
-export async function openReport(lat, lon, { title = 'Water report', own = [], crack = null, profile = {}, onCompare, onPdf } = {}) {
+export async function openReport(lat, lon, { title = 'Bore guide', own = [], crack = null, profile = {}, onCompare, onPdf } = {}) {
   const pn = panel({ title, body: '<div class="loading"><span class="spinner"></span> Reading drilled bores nearby…</div>',
     foot: `${onCompare ? `<button class="btn" data-a="cmp">${icon('chart')} Compare</button>` : ''}<button class="btn" data-a="share" disabled>${icon('share')} Share</button>${onPdf ? `<button class="btn primary" data-a="pdf">${icon('download')} PDF</button>` : ''}` });
   if (onPdf) $('[data-a="pdf"]', pn.el).onclick = e => onPdf(e.currentTarget);
@@ -305,17 +278,18 @@ export async function openReport(lat, lon, { title = 'Water report', own = [], c
     : `<div class="facts4 card">${keyNumbers(r).slice(0, 3).map(factHtml).join('')}</div>
     <div class="gw-profile">${groundSvg(r)}</div>
     ${tableHtml(r)}
-    <div class="gw-profile">${reportSvg(r)}</div>
+    ${boresHtml(r)}
     ${r.split ? `<p class="note">Your bores close by differ in salt: they draw on different water zones, so salt between them can go either way.${r.split.map(x => ` <span class="s">${esc(x.code)} – ${saltOf(x.ec)[1]}</span>`).join('')}</p>` : ''}
     <p class="small muted">${u.n ? `From ${u.n} govt test bore${u.n > 1 ? 's' : ''} (nearest ${fmtDist(u.nearest * 1000)}).` : 'No govt test bore near.'}${u.own ? ` Also ${u.own} of your bores.` : ''}${u.crack ? ` Your bores share a crack at ${ftm(u.crack.d)}.` : ''} Water depths are where bores here struck water: each can be ±10 m off at your spot. Record where water comes in to sharpen it.</p>`}
     <div class="section-title">Where water stands</div><div class="rep-levels"></div>`;
+  playSeen(pn.body);
   profileInto($('.rep-levels', pn.body), lat, lon, { ...profile, bores: own.filter(x => x.depth), fold: true, close: () => pn.close() });
   if (!r || r.err) return;
   const sh = $('[data-a="share"]', pn.el);
   sh.disabled = false;
   sh.onclick = async () => {
     try {
-      const svg = reportSvg(r, { title }), file = await svgToPng(svg, 'water-report.png', 1080, Math.round(1080 * (74 + 430) / 360));
+      const file = await svgToPng(shareSvg(r, title), 'bore-guide.png', 1080, Math.round((1080 * SHARE_H) / 340));
       shareOrDownload({ title, text: `${title}: ${r.sources.map((s, i) => `water ${i + 1} at ${ftm(s.d)}`).join(', ')}${r.drill ? `; drill to ${ftm(r.drill)}` : ''}${r.lph ? `; ~${Math.round(r.lph.mid)} L/h` : ''}`, file });
     } catch { toast('Could not make the image'); }
   };
