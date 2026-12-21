@@ -101,7 +101,6 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .finder-r::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, rgba(34,211,238,0) 0 75%, rgba(34,211,238,.6) 100%); animation: finder-spin 2.4s linear infinite; }
 @keyframes finder-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .finder-r::after { animation: none; } }
-.home-find { width: 100%; justify-content: center; background: #04182a; color: #fde68a; border-color: #12405f; font-weight: 700; }
 .cmp-area { background: var(--soft, #f1f5f9); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
 .cmp-area p { margin: 4px 0; }
 .cmp-area-v { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: #475569; }
