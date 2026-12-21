@@ -17,6 +17,7 @@ import { startWalk } from './walk.js';
 import { setTab } from './app.js';
 import { openWaterToday } from './watertoday.js';
 import { openLowWater } from './lowwater.js';
+import { openCropPlan } from './cropplan.js';
 import { openSizing } from './sizing.js';
 import { sheet, panel, popover, toast, esc, icon, copyText, shareOrDownload, confirmBox, $, $$, vibrate, backLayer } from './ui.js';
 import { captureAveraged, quality, startCompass, keepAwake, watch, geoErrorText } from './gps.js';
@@ -492,6 +493,7 @@ export const pumpAt = (lat, lon) => openPump({}, lat, lon);
 export async function pumpFrom() { const at = await placeNow(MOTOR); openPump(at.w || {}, at.lat, at.lon); }
 export const waterTodayFrom = async () => openWaterToday(await placeNow(MOTOR));
 export const lowWaterFrom = async () => openLowWater(await placeNow(MOTOR));
+export const cropPlanFrom = async () => openCropPlan(await placeNow(MOTOR));
 export const sizingFrom = async () => openSizing(await placeNow(MOTOR));
 /** Usual bore depth around a point: the median of records within 5 km, else 600 ft. */
 export const typicalDepth = (lat, lon) => median(wells.filter(x => x.depthFt && !['candidate', 'recharge'].includes(x.status) && haversine([lat, lon], [x.lat, x.lon]) <= 5000).map(x => x.depthFt)) || null;
@@ -657,6 +659,7 @@ export async function showWell(id, { fly = false } = {}) {
       <div id="pumpSum"><p class="hint">Calculating…</p></div>
       <button class="btn water" style="width:100%" data-a="pcalc">${icon('chart')} Full pump analysis</button>
       ${inUse(w) ? `<div class="row" style="margin-top:8px"><button class="btn" data-a="today">${icon('rain')} Water today</button><button class="btn" data-a="low">${icon('drop')} Low-water warning</button></div>
+      <button class="btn" style="width:100%;margin-top:8px" data-a="crops">${icon('leaf')} Crop planner</button>
       <button class="btn" style="width:100%;margin-top:8px" data-a="size">${icon('bolt')} Pipe, cable & solar</button>` : ''}
       ${pumpTestsHtml(w)}`}
     ${cand ? `<div class="section-title">Drilling</div>
@@ -709,6 +712,7 @@ export async function showWell(id, { fly = false } = {}) {
   const here = { lat: w.lat, lon: w.lon, w, label: w.code };
   b.querySelector('[data-a="today"]')?.addEventListener('click', () => openWaterToday(here));
   b.querySelector('[data-a="low"]')?.addEventListener('click', () => openLowWater(here));
+  b.querySelector('[data-a="crops"]')?.addEventListener('click', () => openCropPlan(here));
   b.querySelector('[data-a="size"]')?.addEventListener('click', () => openSizing(here));
   const sumBox = b.querySelector('#pumpSum');
   if (sumBox) (w.status === 'recharge' ? Promise.resolve('<p class="hint">This is a recharge bore.</p>')

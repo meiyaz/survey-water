@@ -30,6 +30,7 @@ export const ICONS = {
   install: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 7v7M9 11l3 3 3-3"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4V8Z"/><circle cx="12" cy="13" r="3.5"/>',
   drop: '<path d="M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9Z"/>',
+  leaf: '<path d="M5 19c0-8 5-14 15-14 0 10-6 15-14 15"/><path d="M5 19c3-4 6-7 10-9"/>',
   rain: '<path d="M7 15a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 8.5a3.3 3.3 0 0 1 .5 6.5H7Z"/><path d="M8 18l-1 3M12.5 18l-1 3M17 18l-1 3"/>',
   bolt: '<path d="M13 2 5 14h6l-1 8 8-12h-6l1-8Z"/>',
   tools: '<path d="M14.5 6.5a4 4 0 0 1 5-3.9L17 5l2 2 2.4-2.5a4 4 0 0 1-5.3 5L8 17.6A2.1 2.1 0 0 1 5 14.7l8.1-8.1"/><path d="m4 4 6 6M14 14l6 6"/>',

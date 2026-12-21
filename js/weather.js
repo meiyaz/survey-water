@@ -29,6 +29,12 @@ async function usualHere(lat, lon) {
   return k?.v || null;
 }
 
+/** Usual rain (mm a month) and crop water use (mm a day) of each month here; `place: false` when only inland South India is known. */
+export async function usualMonths(lat, lon) {
+  const u = await usualHere(lat, lon).catch(() => null);
+  return { ...(u || USUAL), place: !!u };
+}
+
 /** Fetch through a copy kept on the phone: used as is while younger than `maxAge`, and at any age when there is no signal. */
 async function kept(name, lat, lon, maxAge, url, shape) {
   const key = `wx:${name}:${r2(lat)},${r2(lon)}`, old = await db.get('kv', key).catch(() => null);

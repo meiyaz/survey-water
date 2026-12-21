@@ -101,6 +101,13 @@ svg.i { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor;
 .finder-r::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, rgba(34,211,238,0) 0 75%, rgba(34,211,238,.6) 100%); animation: finder-spin 2.4s linear infinite; }
 @keyframes finder-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .finder-r::after { animation: none; } }
+/* Crop planner */
+.cp-t tbody tr[data-r] { cursor: pointer; }
+.cp-t tr.cp-bad th, .cp-t tr.cp-bad td { color: #94a3b8; }
+.cp-t .cp-more td { font-size: 12.5px; color: #475569; background: #f8fafc; text-align: left; }
+.cp-t th, .cp-t td { white-space: normal; }
+.cp-s { font-size: 12px; font-weight: 700; }
+.cp-s.g { color: #15803d; } .cp-s.a { color: #b45309; } .cp-s.r { color: #b91c1c; }
 .cmp-area { background: var(--soft, #f1f5f9); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
 .cmp-area p { margin: 4px 0; }
 .cmp-area-v { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13.5px; color: #475569; }
