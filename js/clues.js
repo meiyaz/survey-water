@@ -102,6 +102,25 @@ async function crackLines(b) {
   });
 }
 
+/**
+ * Crack lines in and around a box, as [{kind, w, line}], from the squares it touches. Kept on the phone: a square
+ * already read for the map score is used as it is.
+ */
+export async function cracksIn(s, w, n, e) {
+  const [x0, y0] = tileOf(s, w), [x1, y1] = tileOf(n, e), jobs = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) jobs.push((async () => {
+    const own = `cracks:${x}_${y}`, clue = await db.get('kv', `clue:${x}_${y}`).catch(() => null), ok = r => r && Date.now() - r.t < KEEP && r.lines;
+    if (clue?.lv === 3 && ok(clue)) return clue.lines;
+    const old = await db.get('kv', own).catch(() => null);
+    if (ok(old)) return old.lines;
+    const lines = await crackLines(tileBox(x, y));
+    remember(own, { t: Date.now(), lines }).catch(() => {});
+    return lines;
+  })());
+  const seen = new Set(); // each square is read with some land around it, so neighbours give the same line twice
+  return (await Promise.all(jobs)).flat().filter(l => { const k = JSON.stringify([l.line[0], l.line[l.line.length - 1], l.line.length]); return !seen.has(k) && seen.add(k); });
+}
+
 /* ---------- 3. Lie of the land ---------- */
 async function terrain(b) {
   const lat = (b.s + b.n) / 2, lon = (b.w + b.e) / 2, loc = makeLocal(lat, lon), [hx, hy] = loc.fwd(b.e, b.n);

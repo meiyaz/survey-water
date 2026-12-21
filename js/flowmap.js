@@ -1,16 +1,21 @@
-// Underground water flow map around a spot: which way the shallow groundwater moves, and the land it comes from.
+// Underground water flow map: which underground stream feeds each borewell, drawn moving on the map.
 // In hard rock the water table follows the land, only more gently. Ground height (SRTM, ~30 m, from the public
-// AWS Terrain Tiles) is smoothed over about 500 m, and the depth to water from nearby government wells is taken
-// off it: that is the height of the water table above sea level. Water moves downhill on that surface.
-// Following it backwards from the spot outlines the land whose rain soaks in and flows to it.
+// AWS Terrain Tiles) is smoothed over about 250 m, and the depth to water from nearby government wells is taken
+// off it: that is the height of the water table above sea level. Water moves downhill on that surface and gathers
+// into streams. Mapped cracks (Bhuvan lineaments) carry water easily, so the surface is set a little lower along them
+// and a little higher along dykes. A pumped bore draws from the strongest stream within its reach. Bores whose own
+// records differ (salt, or depths of water too far apart for one crack) are never put on the same stream.
 import { map, fitBounds } from './map.js';
-import { sheet, esc, icon, toast, backLayer } from './ui.js';
+import { sheet, esc, icon, toast, backLayer, $$ } from './ui.js';
 import { stationsNear } from './groundwater.js';
-import { haversine } from './geo.js';
+import { haversine, makeLocal, fmtDist } from './geo.js';
+import { getWells, strikesOf } from './bore.js';
+import { cracksIn, within } from './clues.js';
+import { getSettings } from './db.js';
 
 const TILE = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
-// Worked out over ±3.5 km in 100 m cells (1 ha each), drawn over ±2.5 km: the margin keeps edge effects off the map
-const VIEW = 2500, HALF = 3500, STEP = 100, N = 2 * HALF / STEP + 1, VM = (HALF - VIEW) / STEP;
+// Worked out over ±3.5 km in 50 m cells (¼ ha each), drawn over ±2.5 km: the margin keeps edge effects off the map
+const VIEW = 2500, HALF = 3500, STEP = 50, N = 2 * HALF / STEP + 1, VM = (HALF - VIEW) / STEP, MID = (N - 1) / 2, HA = STEP * STEP / 1e4;
 const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 const dirName = deg => DIRS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
@@ -115,268 +120,322 @@ export function route(f, n) {
   return { rec, acc };
 }
 
-/** Contour segments of grid v at `level`, in grid coordinates (marching squares). */
-function contour(v, n, level) {
-  const segs = [];
-  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
-    const a = v[j * n + i], b = v[j * n + i + 1], c = v[(j + 1) * n + i + 1], d = v[(j + 1) * n + i];
-    const idx = (a > level ? 8 : 0) | (b > level ? 4 : 0) | (c > level ? 2 : 0) | (d > level ? 1 : 0);
-    if (!idx || idx === 15) continue;
-    const t = (p, q) => (level - p) / (q - p);
-    const T = [i + t(a, b), j], R = [i + 1, j + t(b, c)], B = [i + t(d, c), j + 1], L = [i, j + t(a, d)];
-    const mid = (a + b + c + d) / 4 > level;
-    const add = (...p) => { for (let x = 0; x < p.length; x += 2) segs.push([p[x], p[x + 1]]); };
-    switch (idx) {
-      case 1: case 14: add(L, B); break;
-      case 2: case 13: add(B, R); break;
-      case 3: case 12: add(L, R); break;
-      case 4: case 11: add(T, R); break;
-      case 6: case 9: add(T, B); break;
-      case 7: case 8: add(L, T); break;
-      case 5: mid ? add(L, T, B, R) : add(L, B, T, R); break;
-      case 10: mid ? add(L, B, T, R) : add(L, T, B, R); break;
-    }
-  }
-  return segs;
-}
-
-/** Least-squares plane z = a + b·x + c·y through points [x, y, z] (metres); null if they do not span an area. */
-function plane(pts) {
-  if (pts.length < 3) return null;
-  let n = 0, sx = 0, sy = 0, sz = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0;
-  for (const [x, y, z] of pts) { n++; sx += x; sy += y; sz += z; sxx += x * x; syy += y * y; sxy += x * y; sxz += x * z; syz += y * z; }
-  const mx = sx / n, my = sy / n, mz = sz / n;
-  const Cxx = sxx / n - mx * mx, Cyy = syy / n - my * my, Cxy = sxy / n - mx * my, Cxz = sxz / n - mx * mz, Cyz = syz / n - my * mz;
-  const det = Cxx * Cyy - Cxy * Cxy;
-  if (det < 4e10) return null; // points nearly on a line, or within about 1 km of each other
-  return { b: (Cxz * Cyy - Cyz * Cxy) / det, c: (Cyz * Cxx - Cxz * Cxy) / det };
-}
-
 /* ---------- The analysis ---------- */
-async function analyse(lat, lon) {
-  const mLat = 110574, mLon = 111320 * Math.cos((lat * Math.PI) / 180);
-  const toLL = (x, y) => [lat + y / mLat, lon + x / mLon];
-  const D = await stationsNear(lat, lon, 15000);
-  const all = D.stations.filter(s => s.recent && s.high != null).map(s => ({ s, d: haversine([lat, lon], [s.lat, s.lon]) })).filter(x => x.d <= 15000).sort((a, b) => a.d - b.d);
-  const dug = all.filter(x => !x.s.known || x.s.dug), bores = all.filter(x => x.s.known && !x.s.dug);
-  const top = dug.length && dug[0].d <= Math.max(8000, (all[0]?.d || 0) * 2) ? dug : all; // shallow water table: open wells when near
-  const level = s => (s.high + s.low) / 2; // typical depth to water through the year
+const BORES = 2000, MOST = 8;      // m around the spot, and how many bores are worked out
+const REACH = 150, REACH_ALT = 250; // m: how far a pumped bore pulls from
+const STREAM = 4, SHOW = 10;       // ha draining through: what counts as a stream, and which others are drawn
+const cellXY = k => [-HALF + (k % N) * STEP, HALF - ((k / N) | 0) * STEP];
+const cellAt = (x, y) => { const i = Math.round((x + HALF) / STEP), j = Math.round((HALF - y) / STEP); return i < 0 || j < 0 || i >= N || j >= N ? -1 : j * N + i; };
+const inView = k => { const i = k % N, j = (k / N) | 0; return i >= VM && j >= VM && i < N - VM && j < N - VM; };
+const bearingOf = (x, y) => (Math.atan2(x, y) * 180) / Math.PI;
+/** Cells within r cells of the given ones. */
+function around(cells, r = 1) {
+  const s = new Set();
+  for (const k of cells) for (let v = -r; v <= r; v++) for (let u = -r; u <= r; u++) { const i = (k % N) + u, j = ((k / N) | 0) + v; if (i >= 0 && j >= 0 && i < N && j < N) s.add(j * N + i); }
+  return s;
+}
+/** The steps of the grid evened out and corners rounded off (Chaikin), ends kept. */
+function smooth(p, times = 2) {
+  for (let r = 0; r < 4; r++) p = p.map((q, i) => (i && i < p.length - 1 ? [0, 1].map(c => (p[i - 1][c] + 2 * q[c] + p[i + 1][c]) / 4) : q));
+  for (; times && p.length > 2; times--) {
+    const o = [p[0]];
+    for (let i = 0; i < p.length - 1; i++) { const [a, b] = [p[i], p[i + 1]]; if (i) o.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]); if (i < p.length - 2) o.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); }
+    o.push(p[p.length - 1]); p = o;
+  }
+  return p;
+}
+/** The nearest point of a line to p: {d, q, i} (i: the piece it is on). */
+function nearestOn(p, line) {
+  let best = { d: Infinity, q: line[0], i: 0 };
+  for (let i = 0; i < line.length - 1; i++) {
+    const [a, b] = [line[i], line[i + 1]], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    const q = [a[0] + t * dx, a[1] + t * dy], d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (d < best.d) best = { d, q, i };
+  }
+  return best;
+}
+/** Why two bores cannot be on one stream, from their own records: 'salt', 'depth' or null. */
+function differ(a, b) {
+  if (!a.w || !b.w) return null;
+  const s = a.w.tds, t = b.w.tds, taste = [a.w.taste, b.w.taste];
+  if (s > 0 && t > 0) { if (Math.max(s, t) >= 1.8 * Math.min(s, t) && Math.abs(s - t) >= 400) return 'salt'; } else if (taste.includes('Salty') && taste.includes('Sweet')) return 'salt';
+  const A = strikesOf(a.w), B = strikesOf(b.w);
+  if (!A.length || !B.length) return null;
+  // One crack would have to be steeper than 70° to join them
+  const gap = Math.min(...A.flatMap(x => B.map(y => Math.abs((a.g - x.ft * 0.3048) - (b.g - y.ft * 0.3048)))));
+  return gap > 15 + 2.75 * Math.hypot(a.x - b.x, a.y - b.y) ? 'depth' : null;
+}
 
-  const [s, n, w, e] = [lat - HALF / mLat - 0.002, lat + HALF / mLat + 0.002, lon - HALF / mLon - 0.002, lon + HALF / mLon + 0.002];
-  const elev = await demSampler(s, w, n, e, 12);
+async function analyse(lat, lon, title) {
+  const loc = makeLocal(lat, lon), toLL = ([x, y]) => { const [lo, la] = loc.inv(x, y); return [la, lo]; };
+  const [w, s] = loc.inv(-HALF - 200, -HALF - 200), [e, n] = loc.inv(HALF + 200, HALF + 200);
+  const [vw, vs] = loc.inv(-VIEW, -VIEW), [ve, vn] = loc.inv(VIEW, VIEW);
+  const [D, elev, cracks] = await Promise.all([stationsNear(lat, lon, 15000), demSampler(s, w, n, e, 12), within(10000, cracksIn(vs, vw, vn, ve)).catch(() => null)]);
+  const all = D.stations.filter(x => x.recent && x.high != null).map(x => ({ s: x, d: haversine([lat, lon], [x.lat, x.lon]) })).filter(x => x.d <= 15000).sort((a, b) => a.d - b.d);
+  const dug = all.filter(x => !x.s.known || x.s.dug);
+  const top = dug.length && dug[0].d <= Math.max(8000, (all[0]?.d || 0) * 2) ? dug : all; // shallow water table: open wells when near
+  const near = top.slice(0, 8).map(p => ({ xy: loc.fwd(p.s.lon, p.s.lat), level: (p.s.high + p.s.low) / 2 })); // typical depth to water through the year
+
   const g = new Float64Array(N * N), dtw = new Float64Array(N * N);
-  const near = top.slice(0, 8);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const x = -HALF + i * STEP, y = HALF - j * STEP, [la, lo] = toLL(x, y);
-    g[j * N + i] = elev(la, lo);
+  for (let k = 0; k < N * N; k++) {
+    const [x, y] = cellXY(k); g[k] = elev(...toLL([x, y]));
     let t = 0, wt = 0;
     // A broad blend (no well counts much closer than 1.5 km), so single wells do not make dimples in the water table
-    for (const p of near) { const d = haversine([la, lo], [p.s.lat, p.s.lon]), k = 1 / Math.max(d, 1500) ** 2; t += level(p.s) * k; wt += k; }
-    dtw[j * N + i] = wt ? t / wt : 0;
+    for (const p of near) { const q = 1 / Math.max(Math.hypot(p.xy[0] - x, p.xy[1] - y), 1500) ** 2; t += p.level * q; wt += q; }
+    dtw[k] = wt ? t / wt : 0;
   }
   if (g.some(v => !Number.isFinite(v))) throw new Error('Ground height not available here');
-  const ground = blur(blur(g, N, 2), N, 2);
-  const h = ground.map((v, k) => v - dtw[k]); // water table height above sea level
-  const f = fillHollows(h, N), { rec, acc } = route(f, N);
-  const c = (N - 1) / 2, t0 = c * N + c;
-
-  // The land that drains to the spot, and the longest flow line into it. A spot in a hollow of the water table
-  // (filled up to its spill level) gathers water from everything that drains into the hollow.
-  const donors = Array.from({ length: N * N }, () => []);
+  const table = blur(blur(g, N, 2), N, 2).map((v, k) => v - dtw[k]); // water table height above sea level
+  // Cracks as easy paths: 2 m lower along them (less where a stream only follows one), and dykes 2 m higher
+  const crack = new Float32Array(N * N), h = Float64Array.from(table);
+  for (const l of cracks || []) l.line.slice(1).forEach((c, i) => {
+    const a = loc.fwd(...l.line[i]), b = loc.fwd(...c), m = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 25));
+    for (let t = 0; t <= m; t++) { const k = cellAt(a[0] + ((b[0] - a[0]) * t) / m, a[1] + ((b[1] - a[1]) * t) / m); if (k >= 0) crack[k] = l.w ? Math.max(crack[k], l.w) : crack[k] || -1; }
+  });
+  crack.forEach((v, k) => { h[k] -= 2 * v; });
+  const f = fillHollows(h, N), { rec, acc } = route(f, N), donors = Array.from({ length: N * N }, () => []);
   rec.forEach((r, k) => { if (r >= 0) donors[r].push(k); });
-  const hollow = f[t0] - h[t0] > 0.3, inArea = new Uint8Array(N * N), seeds = [t0];
-  inArea[t0] = 1;
-  if (hollow) {
-    for (let x = 0; x < seeds.length; x++) {
-      const k = seeds[x], i = k % N, j = (k / N) | 0;
-      for (const [di, dj] of NB) {
-        const ii = i + di, jj = j + dj, q = jj * N + ii;
-        if (ii < 0 || jj < 0 || ii >= N || jj >= N || inArea[q]) continue;
-        if (f[q] - h[q] > 0.05 && Math.abs(f[q] - f[t0]) < 1) { inArea[q] = 1; seeds.push(q); }
-      }
-    }
-  }
-  const pool = new Set(seeds), dist = new Float64Array(N * N), stack = [...seeds];
-  let far = t0, edge = false;
-  while (stack.length) {
-    const k = stack.pop();
-    for (const q of donors[k]) {
-      if (inArea[q]) continue;
-      inArea[q] = 1;
-      dist[q] = dist[k] + (Math.abs((q % N) - (k % N)) + Math.abs(((q / N) | 0) - ((k / N) | 0)) === 2 ? STEP * Math.SQRT2 : STEP);
-      if (dist[q] > dist[far]) far = q;
-      const i = q % N, j = (q / N) | 0;
-      if (!i || !j || i === N - 1 || j === N - 1) edge = true;
-      stack.push(q);
-    }
-  }
-  const feed = [far]; while (!pool.has(feed[feed.length - 1])) feed.push(rec[feed[feed.length - 1]]);
-  if (feed[feed.length - 1] !== t0) feed.push(t0);
-  const down = [t0]; while (rec[down[down.length - 1]] >= 0 && down.length < 400) down.push(rec[down[down.length - 1]]);
-  // Which way the water goes on, and how fast the water table drops: along the drawn path, about 1 km on
-  const off = k => [((k % N) - c) * STEP, (c - ((k / N) | 0)) * STEP];
-  const ahead = down.find(k => Math.hypot(...off(k)) >= 1000) ?? down[down.length - 1];
-  const [ex, ey] = off(ahead), aheadM = Math.hypot(ex, ey);
-  let ax = 0, ay = 0, cnt = 0;
-  inArea.forEach((v, k) => { if (v && k !== t0) { ax += (k % N) - c; ay += c - ((k / N) | 0); cnt++; } });
 
-
-  // Across the wider area: a plane through the water table at government wells within 10 km
-  let regional = null;
-  try {
-    const wide = top.filter(p => p.d <= 10000).slice(0, 12);
-    if (wide.length >= 3) {
-      const R = 10500, es = await demSampler(lat - R / mLat, lon - R / mLon, lat + R / mLat, lon + R / mLon, 11);
-      const pts = wide.map(p => [(p.s.lon - lon) * mLon, (p.s.lat - lat) * mLat, es(p.s.lat, p.s.lon) - level(p.s)]).filter(p => Number.isFinite(p[2]));
-      const pl = plane(pts);
-      if (pl) regional = { n: pts.length, deg: (Math.atan2(-pl.b, -pl.c) * 180) / Math.PI, perKm: Math.hypot(pl.b, pl.c) * 1000 };
+  const up = (k, min) => { const p = [k]; for (;;) { const d = donors[p[p.length - 1]]; if (!d.length) break; const b = d.reduce((x, y) => (acc[y] > acc[x] ? y : x)); if (acc[b] * HA < min) break; p.push(b); } return p.reverse(); };
+  const down = k => { const p = [k]; while (rec[p[p.length - 1]] >= 0) p.push(rec[p[p.length - 1]]); return p; };
+  /** The strongest stream within reach of a point: {k, s}, or null. */
+  const pick = (b, reach, not) => {
+    let best = null; const r = Math.ceil(reach / STEP), k0 = cellAt(b.x, b.y);
+    for (const k of around([k0], r)) {
+      const [x, y] = cellXY(k), d = Math.hypot(x - b.x, y - b.y), ha = acc[k] * HA;
+      if (d > reach || ha < (crack[k] > 0 ? 1 : STREAM) || not?.has(k)) continue; // a mapped crack counts even with little land above it
+      const v = Math.log10(1 + ha) * (1 + 0.5 * Math.max(0, crack[k])) * Math.exp(-d / 120);
+      if (!best || v > best.s) best = { k, s: v };
     }
-  } catch { /* the regional picture is optional */ }
-
-  return {
-    lat, lon, toLL, h, g, ground, rec, acc, inArea, feed, down, edge, regional, stations: near.length, usedDug: top === dug && dug.length > 0,
-    areaHa: cnt + 1, fromDeg: cnt ? (Math.atan2(ax, ay) * 180) / Math.PI : null, farM: dist[far], hollow,
-    flowDeg: aheadM ? (Math.atan2(ex, ey) * 180) / Math.PI : null, perKm: aheadM ? Math.max(0, (h[t0] - h[ahead]) / aheadM) * 1000 : 0,
-    groundHere: g[t0], tableHere: h[t0], accHere: acc[t0], dtwHere: dtw[t0],
+    return best;
   };
+
+  // The bores on this map, and the spot itself when it is not one of them
+  const list = getWells().filter(x => x.status !== 'recharge').map(x => { const [X, Y] = loc.fwd(x.lon, x.lat); return { w: x, id: x.id, code: x.code, x: X, y: Y, d: Math.hypot(X, Y), dry: x.status === 'dry' }; })
+    .filter(b => b.d <= BORES).sort((a, b) => a.d - b.d).slice(0, MOST);
+  if (!list.length || list[0].d > 15) list.unshift({ w: null, id: null, code: title, x: 0, y: 0, d: 0, spot: true });
+  for (const b of list) { b.k = cellAt(b.x, b.y); b.g = elev(...toLL([b.x, b.y])); b.best = b.dry ? null : pick(b, REACH); }
+
+  const groups = [], tail = p => p.slice(-10);
+  const same = (p, q) => { const f2 = (a, b) => { const S = around(b), t = tail(a); return t.filter(k => S.has(k)).length / t.length; }; return f2(p, q) >= 0.6 || f2(q, p) >= 0.6; };
+  for (const b of list.filter(x => !x.dry).sort((p, q) => (q.best?.s ?? -1) - (p.best?.s ?? -1))) {
+    const barred = new Set(); let hit = b.best;
+    for (let tries = 0; hit && tries < 4; tries++) {
+      const stem = up(hit.k, 0.5), grp = groups.find(x => same(stem, x.stem));
+      if (!grp) { groups.push({ stem, k: hit.k, bores: [b] }); break; }
+      const other = grp.bores.map(o => ({ o, why: differ(b, o) })).find(x => x.why);
+      if (!other) { grp.bores.push(b); if (stem.length > grp.stem.length) { grp.stem = stem; grp.k = hit.k; } break; }
+      b.apart = { why: other.why, code: other.o.code };
+      for (const k of around([...grp.stem, ...down(grp.k)])) barred.add(k);
+      hit = pick(b, REACH_ALT, barred);
+    }
+    b.entry = hit?.k ?? null;
+    b.group = groups.find(x => x.bores.includes(b)) || null;
+    // No stream of its own: a crack known only from its records, else slow seepage from the land above
+    if (!b.group) { b.kind = b.apart ? 'own' : 'seep'; b.path = smooth(up(b.k, 0).map(cellXY)); } else b.kind = 'stream';
+  }
+  // A bore beside the thin upper part of a stream drawn for another bore draws from that one
+  for (const b of list) if (b.kind === 'seep') {
+    const o = groups.filter(x => !x.bores.some(m => differ(b, m))).flatMap(x => x.stem.map(k => { const [X, Y] = cellXY(k); return { x, k, d: Math.hypot(X - b.x, Y - b.y) }; })).sort((p, q) => p.d - q.d)[0];
+    if (o?.d <= 100) { b.kind = 'stream'; b.group = o.x; b.entry = o.k; o.x.bores.push(b); }
+  }
+  groups.sort((p, q) => Math.min(...p.bores.map(b => b.d)) - Math.min(...q.bores.map(b => b.d)));
+  const taken = new Set(groups.flatMap(x => x.stem));
+  groups.forEach((x, i) => {
+    x.bores.sort((p, q) => p.d - q.d);
+    x.name = 'ABCDEFGH'[i]; x.color = COLORS[i] || '#e5e7eb';
+    x.line = smooth(x.stem.map(cellXY));
+    const go = down(x.k), stop = go.findIndex((k, m) => m && taken.has(k)); x.on = smooth((stop > 0 ? go.slice(0, stop + 1) : go).map(cellXY)); go.forEach(k => taken.add(k));
+    const t = tail(x.stem); x.crack = t.filter(k => crack[k] > 0).length >= t.length * 0.4;
+  });
+  for (const b of list) {
+    if (b.group) {
+      const whole = [...b.group.line, ...b.group.on.slice(1)]; b.near = nearestOn([b.x, b.y], whole);
+      b.from = dirFrom(b, whole.slice(0, b.near.i + 1).concat([b.near.q]));
+      b.area = b.entry;
+    } else if (!b.dry) { b.from = dirFrom(b, b.path); b.area = b.k; }
+    if (!b.group) { // how far the nearest stream is
+      const o = [...around([b.k], 10)].filter(k => acc[k] * HA >= STREAM).map(k => { const [x, y] = cellXY(k); return { d: Math.hypot(x - b.x, y - b.y), deg: bearingOf(x - b.x, y - b.y) }; }).sort((p, q) => p.d - q.d)[0];
+      if (o?.d <= 500) b.miss = o;
+    }
+  }
+  // Which way the water goes on, and how fast the water table drops, over about 1 km
+  const t0 = MID * N + MID, dn = down(t0), ahead = dn.find(k => Math.hypot(...cellXY(k)) >= 1000) ?? dn[dn.length - 1], [ex, ey] = cellXY(ahead), aheadM = Math.hypot(ex, ey);
+  // The other streams, as whole lines from their heads
+  const seen = new Set(taken), rest = [];
+  const heads = [...acc.keys()].filter(k => acc[k] * HA >= SHOW && !donors[k].some(q => acc[q] * HA >= SHOW)).sort((p, q) => acc[p] - acc[q]);
+  for (const k0 of heads) {
+    const p = []; let k = k0;
+    while (k >= 0) { p.push(k); if (seen.has(k) && p.length > 1) break; seen.add(k); k = rec[k]; }
+    const v = p.filter(inView); if (v.length > 2) rest.push({ line: smooth(v.map(cellXY)), ha: Math.max(...v.map(q => acc[q])) * HA });
+  }
+  /** The land whose rain feeds a cell: {cells, edge}. */
+  const land = k0 => { const cells = [k0]; let edge = false; for (let i = 0; i < cells.length; i++) { const k = cells[i], x = k % N, y = (k / N) | 0; if (!x || !y || x === N - 1 || y === N - 1) edge = true; cells.push(...donors[k]); } return { cells, edge }; };
+  return { lat, lon, toLL, list, groups, rest, land, noCracks: !cracks, cracks: (cracks || []).filter(l => l.w).map(l => l.line.map(c => loc.fwd(...c))).filter(l => l.some(p => Math.hypot(...p) < VIEW * 1.4)), hollow: f[t0] - h[t0] > 2.5, flowDeg: aheadM ? bearingOf(ex, ey) : null, perKm: aheadM ? Math.max(0, (table[t0] - table[ahead]) / aheadM) * 1000 : 0 };
+}
+/** Which side water comes to a bore from: toward the point about 600 m up its line. */
+function dirFrom(b, line) {
+  let L = 0;
+  for (let i = line.length - 1; i > 0; i--) { L += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]); if (L >= 600) return bearingOf(line[i - 1][0] - b.x, line[i - 1][1] - b.y); }
+  return L < 60 ? null : bearingOf(line[0][0] - b.x, line[0][1] - b.y);
 }
 
 /* ---------- Drawing on the map ---------- */
+// Told apart by colour and letter; checked for colour-blind sight. Streams that feed no bore here are pale blue.
+const COLORS = ['#ffc233', '#ff5c9e', '#35d07f', '#a58bff', '#ff7a33'], PALE = '#9bd8ff', DARK = '#04161f';
 let current = null;
 
-function draw(a) {
-  const renderer = L.canvas({ padding: 0.4 });
-  const grp = L.layerGroup();
-  const ll = (i, j) => a.toLL(-HALF + i * STEP, HALF - j * STEP);
-  const llk = k => ll(k % N, (k / N) | 0);
-  const inView = k => { const i = k % N, j = (k / N) | 0; return i >= VM && j >= VM && i < N - VM && j < N - VM; };
-  const gIn = ([gi, gj]) => gi >= VM && gj >= VM && gi <= N - 1 - VM && gj <= N - 1 - VM;
-  const [s, w] = a.toLL(-VIEW - STEP / 2, -VIEW - STEP / 2), [n, e] = a.toLL(VIEW + STEP / 2, VIEW + STEP / 2);
-
-  // Shaded: the land that drains to the spot
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = (N - 2 * VM) * 4;
-  const g2 = cv.getContext('2d');
-  g2.filter = 'blur(3px)';
-  g2.fillStyle = 'rgba(250, 204, 21, 0.5)';
-  a.inArea.forEach((v, k) => { if (v && inView(k)) g2.fillRect(((k % N) - VM) * 4, (((k / N) | 0) - VM) * 4, 4, 4); });
-  L.imageOverlay(cv.toDataURL(), [[s, w], [n, e]], { interactive: false, opacity: 0.85 }).addTo(grp);
-
-  // Water table contours (height above sea level)
-  const vals = Array.from(a.h).filter((v, k) => Number.isFinite(v) && inView(k)), lo = Math.min(...vals), hi = Math.max(...vals);
-  const step = [1, 2, 5, 10, 20, 25, 50, 100].find(x => (hi - lo) / x <= 10) || 200;
-  const toLLg = ([gi, gj]) => ll(gi, gj), placed = [];
-  for (let lv = Math.ceil(lo / step) * step; lv <= hi; lv += step) {
-    const segs = contour(a.h, N, lv).filter(([p, q]) => gIn(p) && gIn(q));
-    if (!segs.length) continue;
-    L.polyline(segs.map(sg => sg.map(toLLg)), { renderer, color: '#e0f2fe', weight: 1.2, opacity: 0.85, dashArray: '4 4', interactive: false }).addTo(grp);
-    const mids = segs.map(([p, q]) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]).filter(m => placed.every(o => Math.hypot(o[0] - m[0], o[1] - m[1]) > 6));
-    if (!mids.length) continue;
-    const c = (N - 1) / 2, m = mids.reduce((b, x) => (Math.abs(Math.hypot(x[0] - c, x[1] - c) - 12) < Math.abs(Math.hypot(b[0] - c, b[1] - c) - 12) ? x : b));
-    placed.push(m);
-    L.marker(toLLg(m), { interactive: false, icon: L.divIcon({ className: 'flow-lbl', html: `<span>${lv} m</span>`, iconSize: [0, 0] }) }).addTo(grp);
+function draw(a, onTap) {
+  for (const [name, z] of [['flowbase', 452], ['flow', 455]]) if (!map.getPane(name)) { const p = map.createPane(name); p.style.zIndex = z; p.style.pointerEvents = 'none'; }
+  const base = L.svg({ pane: 'flowbase', padding: 1.5 }), renderer = L.svg({ pane: 'flow', padding: 0.4 }), grp = L.layerGroup(), sets = new Map(), shade = L.layerGroup().addTo(grp);
+  const ll = line => line.map(a.toLL), o = { renderer, pane: 'flow', interactive: false, lineCap: 'round', lineJoin: 'round', smoothFactor: 1, noClip: true };
+  // The map under it is darkened, so the water stands out
+  L.rectangle([[-85, -180], [85, 180]], { renderer: base, pane: 'flowbase', stroke: false, fillColor: '#06202f', fillOpacity: 0.5, interactive: false }).addTo(grp);
+  /** A stream: dark edge, colour, and drops moving along it the way the water goes. */
+  const stream = (lines, color, w, { op = 1, to = grp, tap } = {}) => {
+    const items = [L.polyline(lines, { ...o, color: DARK, weight: w + 4, opacity: 0.55 * op }), L.polyline(lines, { ...o, color, weight: w, opacity: op }),
+      L.polyline(lines, { ...o, color: '#fff', weight: Math.max(2, w * 0.62), opacity: op, className: w > 3 ? 'flow-drops' : 'flow-drops thin' })];
+    if (tap) items.push(L.polyline(lines, { ...o, interactive: true, opacity: 0, weight: 26, className: 'flow-tap' }).on('click', ev => { L.DomEvent.stopPropagation(ev); tap(); }));
+    items.forEach(x => x.addTo(to));
+  };
+  if (a.cracks.length) L.polyline(a.cracks.map(ll), { ...o, color: '#fff', weight: 2, opacity: 0.75, dashArray: '7 7', lineCap: 'butt' }).addTo(grp);
+  for (const [min, max, w] of [[SHOW, 60, 1.6], [60, 300, 2.4], [300, Infinity, 3]]) {
+    const l = a.rest.filter(r => r.ha >= min && r.ha < max).map(r => ll(r.line)); if (l.length) stream(l, PALE, w, { op: 0.6 });
   }
-
-  // Where underground water gathers: lines along the flow, wider where more land drains through
-  const classes = [[20, 1.6], [80, 2.6], [300, 4]];
-  classes.forEach(([min, wgt], ci) => {
-    const maxA = classes[ci + 1]?.[0] ?? Infinity, segs = [];
-    a.acc.forEach((v, k) => { if (v >= min && v < maxA && a.rec[k] >= 0 && inView(k) && inView(a.rec[k])) segs.push([llk(k), llk(a.rec[k])]); });
-    if (!segs.length) return;
-    L.polyline(segs, { renderer, color: '#082f49', weight: wgt + 2, opacity: 0.45, interactive: false, lineCap: 'round' }).addTo(grp);
-    L.polyline(segs, { renderer, color: '#38bdf8', weight: wgt, opacity: 0.95, interactive: false, lineCap: 'round' }).addTo(grp);
-  });
-
-  // Arrows: which way the water table slopes, every 500 m
-  const H = (i, j) => a.h[Math.min(N - 1, Math.max(0, j)) * N + Math.min(N - 1, Math.max(0, i))];
-  const arrows = [];
-  let gmax = 0;
-  const pts = [];
-  for (let j = VM + 3; j < N - VM - 1; j += 6) for (let i = VM + 3; i < N - VM - 1; i += 6) {
-    const gx = (H(i + 1, j) - H(i - 1, j)) / (2 * STEP), gy = (H(i, j - 1) - H(i, j + 1)) / (2 * STEP), m = Math.hypot(gx, gy);
-    pts.push([i, j, gx, gy, m]); gmax = Math.max(gmax, m);
+  const arrow = (to, p, deg, color) => L.marker(a.toLL(p), { pane: 'flow', interactive: false, icon: L.divIcon({ className: 'flow-arrow', iconSize: [0, 0], html: `<svg viewBox="-10 -10 20 20" style="transform:translate(-50%,-50%) rotate(${deg.toFixed(0)}deg)"><path d="M-6,5 L0,-6 L6,5 L0,2 Z" fill="${color}" stroke="${DARK}" stroke-width="1.5"/></svg>` }) }).addTo(to);
+  const along = (to, line, color, tag, gap) => { let L0 = 0, next = 60; for (let i = line.length - 1; i > 0; i--) { const [p, q] = [line[i - 1], line[i]]; L0 += Math.hypot(q[0] - p[0], q[1] - p[1]); if (L0 >= next && Math.hypot(p[0] - tag[0], p[1] - tag[1]) > 110) { arrow(to, p, bearingOf(q[0] - p[0], q[1] - p[1]), color); next = L0 + gap; } } };
+  for (const x of a.groups) {
+    const to = L.layerGroup().addTo(grp); sets.set(x, to);
+    const tap = () => onTap(x.bores[0]);
+    stream([ll(x.on)], x.color, 3, { op: 0.55, to });
+    stream([ll(x.line)], x.color, 6, { to, tap });
+    for (const b of x.bores) if (b.near.d > 12) stream([ll([b.near.q, [b.x, b.y]])], x.color, 3.4, { to });
+    // Its letter, about 180 m up from the nearest bore, clear of the pins
+    let i = Math.min(x.bores.reduce((m, b) => Math.min(m, b.near.i), Infinity), x.line.length - 1), L0 = 0;
+    while (i > 0 && L0 < 180) { L0 += Math.hypot(x.line[i][0] - x.line[i - 1][0], x.line[i][1] - x.line[i - 1][1]); i--; }
+    along(to, x.line, x.color, x.line[i], 400);
+    L.marker(a.toLL(x.line[i]), { pane: 'flow', interactive: false, icon: L.divIcon({ className: 'flow-tag', iconSize: [0, 0], html: `<span translate="no" style="background:${x.color}">${x.name}</span>` }) }).addTo(to);
   }
-  for (const [i, j, gx, gy, m] of pts) {
-    if (m < gmax * 0.05) continue;
-    const len = 80 + 90 * Math.min(1, m / (gmax || 1)), ux = -gx / m, uy = -gy / m;
-    const x = -HALF + i * STEP, y = HALF - j * STEP, x2 = x + ux * len, y2 = y + uy * len;
-    const hx = x2 - ux * 32, hy = y2 - uy * 32, px = -uy * 20, py = ux * 20;
-    arrows.push([a.toLL(x, y), a.toLL(x2, y2)], [a.toLL(hx + px, hy + py), a.toLL(x2, y2), a.toLL(hx - px, hy - py)]);
+  for (const b of a.list) {
+    if (b.kind !== 'seep' && b.kind !== 'own') continue;
+    const to = L.layerGroup().addTo(grp); sets.set(b, to);
+    if (b.kind === 'seep' && b.path.length > 1) stream([ll(b.path)], '#fff', 1.6, { op: 0.75, to });
+    // A crack only its records speak of: rings closing in on the bore, as its direction is not known
+    if (b.kind === 'own') L.marker(a.toLL([b.x, b.y]), { pane: 'flow', interactive: false, icon: L.divIcon({ className: 'flow-own', iconSize: [0, 0], html: '<i></i><i></i>' }) }).addTo(to);
   }
-  L.polyline(arrows, { renderer, color: '#0f172a', weight: 4, opacity: 0.5, interactive: false }).addTo(grp);
-  L.polyline(arrows, { renderer, color: '#ffffff', weight: 2, opacity: 0.95, interactive: false }).addTo(grp);
-
-  // The main line feeding the spot (yellow), and where the water goes on (dashed)
-  const feedIn = a.feed.slice(Math.max(0, a.feed.findIndex(inView))), downIn = a.down.slice(0, (a.down.findIndex(k => !inView(k)) + 1 || a.down.length + 1) - 1);
-  if (feedIn.length > 1) {
-    const line = feedIn.map(llk);
-    L.polyline(line, { renderer, color: '#422006', weight: 7, opacity: 0.55, interactive: false }).addTo(grp);
-    L.polyline(line, { renderer, color: '#facc15', weight: 4, interactive: false }).addTo(grp);
-  }
-  if (downIn.length > 1) L.polyline(downIn.map(llk), { renderer, color: '#facc15', weight: 3, dashArray: '2 7', interactive: false }).addTo(grp);
-  L.circleMarker([a.lat, a.lon], { renderer, radius: 11, color: '#facc15', weight: 3, fill: false, interactive: false }).addTo(grp);
-  L.rectangle([[s, w], [n, e]], { renderer, color: '#fff', weight: 1, dashArray: '6 6', fill: false, interactive: false }).addTo(grp);
+  const spot = a.list.find(b => b.spot);
+  if (spot) L.circleMarker([a.lat, a.lon], { ...o, radius: 9, color: '#fff', weight: 3, fillColor: '#0369a1', fillOpacity: 1 }).addTo(grp);
   grp.addTo(map);
-  return { grp, bounds: L.latLngBounds([[s, w], [n, e]]) };
+  document.body.classList.add('flow-on');
+  return {
+    grp,
+    /** Bring one bore's stream forward and shade the land that feeds it; null shows all alike. */
+    focus(b) {
+      const on = b && (b.group || b);
+      for (const [x, to] of sets) to.eachLayer(l => { const el = l.getElement?.(); if (el) el.style.opacity = !on || x === on ? '' : '0.22'; });
+      shade.clearLayers();
+      if (!b || b.area == null) return;
+      const cv = document.createElement('canvas'), n = N - 2 * VM; cv.width = cv.height = n * 4;
+      const c = cv.getContext('2d'); c.filter = 'blur(3px)'; c.fillStyle = b.group?.color || '#fff';
+      for (const k of a.land(b.area).cells) if (inView(k)) c.fillRect(((k % N) - VM) * 4, (((k / N) | 0) - VM) * 4, 4, 4);
+      const r = VIEW + STEP / 2; L.imageOverlay(cv.toDataURL(), [a.toLL([-r, -r]), a.toLL([r, r])], { pane: 'flowbase', interactive: false, opacity: 0.4 }).addTo(shade);
+    },
+  };
 }
 
-function summaryHtml(a, title) {
-  const ha = a.areaHa, ac = ha * 2.471, where = a.hollow ? 'hollow' : ha <= 3 ? 'ridge' : ha >= 60 ? 'valley' : 'slope';
-  const lines = [];
-  const toward = a.flowDeg == null ? '' : `<b>${dirName(a.flowDeg)}</b>`;
-  lines.push(a.hollow
-    ? `This spot is in a <b>hollow</b> of the water table, where underground water from all around gathers (like under a tank bed)${toward ? `; when it fills, the water spills on toward the ${toward}` : ''}.`
-    : a.perKm < 1 ? `The water table is almost <b>flat</b> here, so underground water moves very slowly${toward ? `, toward the ${toward}` : ''}.`
-      : `Underground water here moves toward the ${toward}; the water table drops about <b>${a.perKm.toFixed(a.perKm < 10 ? 1 : 0)} m per km</b>.`);
-  if (where === 'ridge') lines.push('This spot is on <b>high ground</b>: underground water flows away from it on most sides, so only rain falling close by feeds it. Bores on high ground usually give less water and dry up sooner.');
-  else lines.push(`Water reaching this spot soaks in over about <b>${ha < 100 ? Math.round(ha) : Math.round(ha / 10) * 10} ha</b> (${Math.round(ac)} acres) of land${a.fromDeg != null ? `, mostly to the <b>${dirName(a.fromDeg)}</b>` : ''}, up to ${a.farM >= 1000 ? `${(a.farM / 1000).toFixed(1)} km` : `${Math.round(a.farM / 10) * 10} m`} away${a.edge ? ' – and more beyond the map' : ''} (yellow shading). ${where === 'valley' ? 'It sits in a <b>valley</b> where underground water from a large area gathers – usually the better place for borewells.' : where === 'hollow' ? 'Spots where water gathers are usually the better places for borewells.' : 'It is on a <b>slope</b>: water from the land above passes through on its way downhill.'}`);
-  if (where !== 'ridge') lines.push('Rain on the shaded land feeds this spot. A pond or recharge pit there, near the yellow line, refills this bore.');
-  if (a.regional) lines.push(`Across the wider area (${a.regional.n} govt wells within 10 km), the water table slopes down toward the <b>${dirName(a.regional.deg)}</b>, about ${a.regional.perKm.toFixed(1)} m per km.`);
-  lines.push(`Ground here is about ${Math.round(a.groundHere)} m above sea level; the water table about ${Math.round(a.tableHere)} m.`);
-  const key = (sw, t) => `<div class="flow-k"><span class="sw" style="${sw}"></span><span>${t}</span></div>`;
+/* ---------- The sheet ---------- */
+const about = d => (d < 995 ? `${Math.max(10, Math.round(d / 10) * 10)} m` : fmtDist(d));
+function rowOf(b, a, unit) {
+  const from = b.from == null ? '' : `<b>${dirName(b.from)}</b>`, x = b.group, notes = [];
+  let main;
+  if (b.dry) main = b.miss ? `Dry. The nearest stream runs about ${about(b.miss.d)} to the <b>${dirName(b.miss.deg)}</b>` : 'Dry. No stream runs within 500 m';
+  else if (x) main = b.near.d < 30 ? (from ? `Stream ${x.name} comes from the ${from} and passes right by it` : `Stream ${x.name} starts right by it`) : from ? `Stream ${x.name} comes from the ${from} and passes about ${about(b.near.d)} away` : `Stream ${x.name} starts about ${about(b.near.d)} away`;
+  else if (b.kind === 'own') main = 'Fed by a crack of its own. Which way it runs is not known';
+  else main = from ? `No stream close by. Water only seeps in slowly from the ${from}` : 'High ground, no stream close by. Only rain falling here feeds it';
+  if (b.apart) notes.push(b.apart.why === 'salt' ? `Not the same water as ${esc(b.apart.code)}: the salt differs` : `Not the same water as ${esc(b.apart.code)}: it comes in at a very different depth`);
+  if (x?.crack) notes.push('Follows a mapped crack in the rock');
+  const st = b.w && !b.dry ? strikesOf(b.w) : [];
+  if (b.kind === 'seep' && b.miss) notes.push(`The nearest stream runs about ${about(b.miss.d)} to the <b>${dirName(b.miss.deg)}</b>`);
+  if (st.length) notes.push(`Water comes in at ${st.map(z => Math.round(unit === 'm' ? z.ft * 0.3048 : z.ft)).join(', ')} ${unit === 'm' ? 'm' : 'ft'}`);
+  const sure = x && b.near.d < 100 && a.perKm >= 1 && (x.crack || b.area != null && a.land(b.area).cells.length * HA >= 20);
+  return `<li data-i="${a.list.indexOf(b)}" role="button" tabindex="0"><span class="flow-b" translate="no" style="background:${x ? x.color : '#dbe3e8'}">${x ? x.name : b.dry ? '×' : '·'}</span>
+    <div class="grow"><div class="t"${b.w ? ' translate="no"' : ''}>${esc(b.code)}</div><div class="s">${main}</div>${notes.map(t => `<div class="s">${t}</div>`).join('')}<div class="s flow-land" hidden></div></div>
+    <div class="r">${b.dry || b.kind === 'own' ? '' : `<span class="flow-sure${sure ? ' yes' : ''}">${sure ? 'Likely' : 'Less sure'}</span>`}</div></li>`;
+}
+function summaryHtml(a, title, unit) {
+  const toward = a.flowDeg == null ? '' : `<b>${dirName(a.flowDeg)}</b>`, tips = [];
+  const lead = a.hollow ? 'Underground water <b>gathers</b> here from all around, as under a tank bed.' : a.perKm < 1 || !toward ? 'The water table is almost <b>flat</b> here, so water moves very slowly.' : `Underground water here moves toward the ${toward}.`;
+  for (const x of a.groups) {
+    const b = x.bores.filter(o => o.w && o.w.status !== 'candidate'); if (b.length < 2) continue;
+    tips.push(`${b.map(o => esc(o.code)).join(', ')} look to share stream ${x.name}. Running their motors together can lower them all.`);
+    const lack = b.filter(o => !strikesOf(o.w).length || !(o.w.tds || o.w.taste));
+    if (lack.length) tips.push(`Add water depths and TDS for ${lack.map(o => esc(o.code)).join(', ')} (tap the bore, then Edit). If their water differs, the map gives each its own stream.`);
+  }
+  if (a.groups.length) tips.push('To refill a bore, dig the recharge pit beside its stream, on the side the water comes from.');
+  if (a.noCracks) tips.push('The crack map did not answer. Open this again later for a closer result.');
+  const key = (cls, style, t) => `<div class="flow-k"><span class="sw ${cls}" style="${style}"></span><span>${t}</span></div>`;
   return `<div class="sh-head"><h2>Underground water flow<span class="sub">${esc(title)}</span></h2>
       <button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
-    <div class="flow-sum">${lines.map(t => `<p>${t}</p>`).join('')}</div>
+    <div class="flow-sum"><p>${lead}</p></div>
+    <div class="section-title">Which stream feeds each bore</div>
+    <ul class="list flow-list">${a.list.map(b => rowOf(b, a, unit)).join('')}</ul>
+    ${tips.map(t => `<p class="note">${t}</p>`).join('')}
     <div class="flow-keys">
-      ${key('background:#fff;height:3px;box-shadow:0 0 0 1px #0f172a', 'Arrows – which way underground water moves')}
-      ${key('background:#38bdf8;height:4px', 'Blue lines – where underground water gathers (wider = more land drains through)')}
-      ${key('background:#facc15;height:4px', 'Yellow line – the main path feeding this spot; dotted – where it goes on')}
-      ${key('background:rgba(250,204,21,.45)', 'Shaded – land whose rain soaks in and flows to this spot')}
-      ${key('border-top:1.5px dashed #7dd3fc;height:0', 'Dashed lines – height of the water table (m above sea level)')}
+      ${key('', 'background:linear-gradient(90deg,#ffc233 50%,#ff5c9e 50%);height:6px', 'Stream that feeds a bore. The drops move the way the water goes')}
+      ${key('', `background:${PALE};height:3px`, 'Other underground streams')}
+      ${a.cracks.length ? key('', 'height:0;border-top:3px dashed #64748b;border-radius:0', 'Mapped crack in the rock') : ''}
+      ${key('', 'background:rgba(255,194,51,.4)', 'Land whose rain feeds the bore you tapped')}
     </div>
-    <p class="small muted">Ground height, smoothed, less the depth to water in ${a.stations ? `${a.stations} nearby govt ${a.usedDug ? 'open ' : ''}wells` : 'nearby wells (none within 15 km – the land alone was used)'}. Shallow water only: deep cracks can bring water from farther.</p>
-    <div class="row"><button class="btn" data-a="fit">${icon('target')} Show whole area</button><button class="btn water" data-a="close2">Done</button></div>`;
+    <p class="small muted">Worked out from the shape of the land, well levels, mapped cracks and your bore records, good to about 100 m. It is not a measurement: deep cracks can run another way.</p>
+    <div class="row"><button class="btn" data-a="fit">${icon('target')} Show all</button><button class="btn water" data-a="close2">Done</button></div>`;
 }
 
 /**
- * Show the underground water flow around a spot on the map, with a summary in the sheet. `onClose` runs when
+ * Show the underground streams around a spot on the map and which one feeds each bore there. `onClose` runs when
  * the user closes it (to bring back what was in the sheet before).
  */
 export async function openFlowMap(lat, lon, { title = 'This spot', onClose } = {}) {
   closeFlowMap(false);
   toast('Working out the water flow…', 4000);
-  let a;
-  try { a = await analyse(lat, lon); } catch (err) {
+  let a, unit;
+  try { [a, { depthUnit: unit }] = await Promise.all([analyse(lat, lon, title), getSettings()]); } catch (err) {
     toast(navigator.onLine ? `Could not draw the flow map: ${err.message}` : 'The flow map needs internet the first time for an area', 5000);
     return;
   }
-  const d = draw(a);
-  const body = sheet.show(summaryHtml(a, title), 'half');
-  const fit = () => fitBounds(d.bounds, 16);
-  fit();
+  const d = draw(a, b => focus(b));
+  const body = sheet.show(summaryHtml(a, title, unit), 'half');
+  const rows = $$('li[data-i]', body), box = (pts, m) => { const x = pts.map(p => p[0]), y = pts.map(p => p[1]), c = v => Math.max(-VIEW, Math.min(VIEW, v)); return L.latLngBounds([a.toLL([c(Math.min(...x) - m), c(Math.min(...y) - m)]), a.toLL([c(Math.max(...x) + m), c(Math.max(...y) + m)])]); };
+  const all = () => { d.focus(null); rows.forEach(r => { r.classList.remove('on'); $$('.flow-land', r)[0].hidden = true; }); fitBounds(box(a.list.filter(b => b.d <= 400).map(b => [b.x, b.y]), 170), 17); };
+  /** One bore: its stream, the land that feeds it, and the view drawn back to show where it comes from. */
+  const focus = b => {
+    d.focus(b);
+    rows.forEach(r => {
+      const on = a.list[+r.dataset.i] === b, el = $$('.flow-land', r)[0]; r.classList.toggle('on', on);
+      if (on && b.area != null) { const l = a.land(b.area), ac = l.cells.length * HA * 2.471; el.innerHTML = `Rain on ${l.edge ? 'over' : 'about'} <b>${ac < 100 ? Math.max(1, Math.round(ac)) : (Math.round(ac / 10) * 10).toLocaleString('en-IN')} acres</b> feeds it (shaded)`; }
+      el.hidden = !on || b.area == null;
+      if (on) r.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    if (sheet.state === 'full') sheet.set('half');
+    fitBounds(box([[b.x, b.y], ...(b.group?.line || b.path || [])], 150), 17);
+  };
+  if (a.list.length > 1) all(); else focus(a.list[0]);
   const bl = backLayer(() => closeFlowMap(true));
   // Anything else shown in the sheet (another well, the home list) takes the flow map off the map
   const mo = new MutationObserver(() => { if (!sheet.body.querySelector('.flow-sum')) closeFlowMap(false); });
   mo.observe(sheet.body, { childList: true });
-  current = { ...d, bl, mo, onClose };
-  body.querySelector('[data-a="fit"]').onclick = fit;
+  current = { ...d, bl, mo, onClose, tapped: id => { const b = a.list.find(x => x.id === id); if (b) focus(b); return !!b; } };
+  rows.forEach(r => { r.onclick = () => focus(a.list[+r.dataset.i]); r.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); r.onclick(); } }; });
+  body.querySelector('[data-a="fit"]').onclick = all;
   body.querySelectorAll('[data-a="close"],[data-a="close2"]').forEach(b => { b.onclick = () => closeFlowMap(true); });
 }
+/** A bore's pin was tapped: with the flow map open it shows that bore's stream, and true comes back. */
+export const flowTapped = id => !!current?.tapped(id);
 
 export function closeFlowMap(restore = true) {
   if (!current) return;
   const c = current; current = null;
   c.grp.remove();
+  document.body.classList.remove('flow-on');
   c.mo.disconnect();
   c.bl.close();
   if (restore) c.onClose?.();

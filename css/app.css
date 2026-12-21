@@ -367,7 +367,27 @@ table.area tfoot td { font-weight: 700; border-bottom: 0; }
 }
 
 /* Underground water flow map */
-.flow-lbl span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; color: #e0f2fe; font: 600 11px system-ui, sans-serif; text-shadow: 0 0 3px #0c4a6e, 0 0 2px #0c4a6e, 0 0 1px #000; pointer-events: none; }
+.flow-drops { stroke-dasharray: .1 16; animation: flow-run 1.1s linear infinite; }
+.flow-drops.thin { stroke-dasharray: .1 22; animation-duration: 2s; }
+@keyframes flow-run { to { stroke-dashoffset: -16.1; } }
+.flow-drops.thin { animation-name: flow-run-thin; }
+@keyframes flow-run-thin { to { stroke-dashoffset: -22.1; } }
+.flow-on #gwKey, .flow-on #finderBtn { display: none; }
+.flow-on .leaflet-overlay-pane { visibility: hidden; } /* the chance map and its lines would mix with the streams */
+.flow-on .no-labels .well-pin .lbl { display: block; }
+.flow-tap { pointer-events: stroke; cursor: pointer; }
+.flow-arrow svg { position: absolute; width: 20px; height: 20px; }
+.flow-tag span { position: absolute; transform: translate(-50%, -50%); }
+.flow-tag span, .flow-b { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #04161f; color: #04161f; font: 800 14px system-ui, sans-serif; flex: none; }
+.flow-own i { position: absolute; left: -27px; top: -27px; width: 54px; height: 54px; border-radius: 50%; border: 3px solid #fff; animation: flow-in 2.4s ease-in infinite; }
+.flow-own i + i { animation-delay: 1.2s; }
+@keyframes flow-in { from { transform: scale(1); opacity: 0; } 30% { opacity: 1; } to { transform: scale(.3); opacity: .9; } }
+@media (prefers-reduced-motion: reduce) { .flow-drops, .flow-own i { animation: none; } .flow-own i + i { transform: scale(.6); } }
+.flow-list li { align-items: flex-start; padding: 10px 6px; border-radius: 10px; }
+.flow-list li.on { background: var(--water-soft); }
+.flow-list li .s { white-space: normal; line-height: 1.4; }
+.flow-sure { font-size: 12px; padding: 2px 7px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); }
+.flow-sure.yes { background: var(--primary-soft); color: var(--primary-dark); }
 .flow-sum p { margin: 6px 0 8px; font-size: 14.5px; line-height: 1.5; }
 .flow-keys { background: var(--surface); border-radius: 12px; padding: 8px 10px; margin: 6px 0 8px; }
 .flow-k { display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 1.4; padding: 3px 0; }
