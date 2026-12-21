@@ -10,7 +10,7 @@ import { startTamil } from './i18n.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.18.0';
+const VERSION = '1.19.0';
 
 /** Light up a tab: 'map', 'places' or 'tools'. */
 export function setTab(t) { $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t)); }
@@ -186,7 +186,7 @@ async function boot() {
   window.addEventListener('online', () => toast('Back online'));
   let retryToastAt = 0; // one note per slow spell, not one per request
   window.addEventListener('lw:net-retry', () => {
-    if (Date.now() - retryToastAt < 10000) return;
+    if (Date.now() - retryToastAt < 10000 || document.querySelector('.panel')) return; // a panel shows its own progress, and the message would cover its top
     retryToastAt = Date.now();
     toast('Government map server is slow – trying again…', 3500);
   });

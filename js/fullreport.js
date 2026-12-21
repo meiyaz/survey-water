@@ -1,14 +1,14 @@
-// Everything the app knows about one land, point or bore, put together once and shown two ways: the "Full details"
-// screen and the PDF to download. Both are made from the same sections, so they cannot disagree.
+// Everything the app knows about one land, point or bore, put together once and shown two ways: the full report
+// on screen and the PDF to download. Both are made from the same sections, so they cannot disagree.
 // What could not be had is said, never guessed. The PDF is drawn on the phone (pdf.js); nothing is sent anywhere.
-import { panel, popover, toast, esc, icon, saveFile, shareOrDownload, $ } from './ui.js';
+import { panel, popover, toast, esc, icon, ICONS, saveFile, shareOrDownload, playSeen, rise, $, $$ } from './ui.js';
 import { analyse, fieldHere, savedHere, reasons } from './bestspot.js';
 import { LEVELS, levelOf, clueTile, tileOf, clueReasons, within } from './clues.js';
 import { geoChecks, runs } from './geology.js';
 import { rockAt, villageAt, inTN } from './sources.js';
 import { estimateAt, monthlyTypical, monthName, isHardRock } from './groundwater.js';
 import { pointFacts, boreAnalysis, getWells, STATUS } from './bore.js';
-import { keyNumbers, gaveWater, advice, groundSvg, saltName, inches, lphTxt, span, ft } from './report.js';
+import { keyNumbers, gaveWater, advice, groundSvg, factHtml, saltName, inches, lphTxt, span, ft } from './report.js';
 import { rainLost } from './harvest.js';
 import { costAt, getCostRates } from './drillcost.js';
 import { cropRows, rank, ac } from './cropplan.js';
@@ -48,7 +48,7 @@ export async function gather(d) {
   const at = { lat, lon, w: drilled && w.depthFt ? w : null, label: d.title, how: 'map' };
   const [facts, gw, t, bore, rates, crops, flow, rain, village, rk] = await Promise.all([
     pointFacts(lat, lon, d.firstId).catch(() => ({ rep: null, own: [], crack: null })), soft(estimateAt(lat, lon)), soft(clueTile(...tileOf(lat, lon)), 45000), soft(boreAnalysis(at), 30000), getCostRates(),
-    soft(cropRows(at), 30000), soft(flowMap(lat, lon, d.title), 30000), geometry ? soft(rainLost(geometry), 20000) : null, d.village || (inTN(lat, lon) ? soft(villageAt(lat, lon), 6000) : null), soft(rockAt(lat, lon)),
+    soft(cropRows(at), 30000), soft(flowMap(lat, lon, d.title), 30000), geometry ? soft(rainLost(geometry, 4000), 20000) : null, d.village || (inTN(lat, lon) ? soft(villageAt(lat, lon), 6000) : null), soft(rockAt(lat, lon)),
   ]);
   const p = land ? a.best : t ? { ...t.at(lat, lon), lat, lon } : { lat, lon }, { rep, own } = facts, m = geometry ? measurePolygon(geometry) : null;
   // With no drilled bore near, no depth is known: then nothing that rests on a depth is shown
@@ -78,7 +78,7 @@ function sources(x) {
   ];
 }
 
-/** The details: [{icon, tint, title, rows: [[name, value, small print]], src}]. Rows with nothing to say are left out. */
+/** The details: [{icon, tint, title, rows: [[name, value, small print, share]], src}]. Rows with nothing to say are left out; a `share` (0–1) is drawn as a bar. */
 export function sections(x) {
   const { rep, gw, p, a, m, bore, cost, crops, rain, w, conf } = x, out = [], g = gaveWater(rep), h = rep?.here, c = p.crack, score = p.score;
   const add = (ic, tint, title, rows, src = '') => { rows = rows.filter(r => r && r[1] != null && r[1] !== ''); if (rows.length) out.push({ icon: ic, tint, title, rows, src }); };
@@ -103,7 +103,7 @@ export function sections(x) {
   const lay = gw?.picks ? gw.deep || gw : null;
   add('chart', 'blue', 'Water level', lay || h?.swl ? [
     h?.swl && ['In your bore', both(h.swl), 'your record'], ...(lay ? [
-    ['After rains', both(lay.high)], ['Summer', both(lay.low)], ['Driest', both(Math.max(lay.deep5, lay.low))],
+    ['After rains', both(lay.high), 'highest in a usual year'], ['Summer', both(lay.low), 'lowest in a usual year'], ['Driest', both(Math.max(lay.deep5, lay.low)), 'lowest in 5 years'],
     gw.layered && ['Open wells', `${Math.round(gw.high / FT)}–${ft(gw.low)}`, 'after rains to summer'],
     gw.trend != null && ['Year on year', Math.abs(gw.trend) < 0.15 ? 'Steady' : `${gw.trend > 0 ? 'Falling' : 'Rising'} ${Math.abs(gw.trend / FT).toFixed(1)} ft a year`],
     ] : []),
@@ -145,7 +145,7 @@ export function sections(x) {
   ] : [], 'Sentinel-2, March to May');
   add('rain', 'blue', 'Rain', rain ? [
     ['Usual year', `${n0(rain.mm)} mm`], rain.rain && ['Last 12 months', `${n0(rain.rain.last)} mm`, `${Math.round((100 * rain.rain.last) / rain.rain.usual)}% of usual`],
-    ['Runs off this land', rain.text, 'a usual year'], ['Best way to save it', rain.slow ? 'Farm pond' : 'Recharge pit beside the bore'],
+    ['Runs off this land', rain.text, rain.soil ? 'a usual year' : 'a usual year, loamy soil assumed'], ['Best way to save it', rain.slow ? 'Farm pond' : 'Recharge pit beside the bore'],
   ] : [], rain?.rain ? 'Open-Meteo, last 11 years' : 'Usual figures for inland South India');
   const wd = bore && Math.round(bore.sim.water / 1000);
   add('bolt', 'grey', 'Motor and water', bore ? [
@@ -153,13 +153,13 @@ export function sections(x) {
     ['Water a day', bore.none ? 'None: water is below the pump' : wd ? `${n0(wd * 1000)} L` : 'Under 1,000 L', `${bore.p.powerHrs} h of power, summer level`],
   ] : [], 'Pump analysis');
   add('chart', 'orange', 'Cost', cost ? [
-    ['Drilling', inr(cost.drill), `${x.depthFt} ft`], ['Casing and rig charges', inr(cost.casing + cost.other)], ['Motor and pump', inr(cost.motor + cost.otherPump), `${cost.hp} HP`], ['Pipe and cable', inr(cost.pipe)], ['Total', lakh(cost.total)],
+    ['Total', lakh(cost.total)], ...[['Drilling', cost.drill, `${x.depthFt} ft`], ['Casing and rig charges', cost.casing + cost.other], ['Motor and pump', cost.motor + cost.otherPump, `${cost.hp} HP`], ['Pipe and cable', cost.pipe]].map(([k, v, n]) => [k, inr(v), n, v / cost.total]),
   ] : [], 'Rates in Drilling cost, which you can change');
-  add('leaf', 'green', 'Crops it can water', crops ? crops.rows.filter(r => rank(r) < 2 && r.best.acres).slice(0, 6).map(r => [r.c[0], ac(r.best.acres), r.c[1] ? `sow in ${MON[crops.ms[r.best.s].m]}` : 'all year']) : [], 'Crop planner: each crop grown alone, by drip, paddy flooded');
+  add('leaf', 'green', 'Crops it can water', crops ? crops.rows.filter(r => rank(r) < 2 && r.best.acres).slice(0, 6).map((r, _, l) => [r.c[0], ac(r.best.acres), r.c[1] ? `sow in ${MON[crops.ms[r.best.s].m]}` : 'all year', r.best.acres / Math.max(...l.map(q => q.best.acres))]) : [], 'Crop planner: each crop grown alone, by drip, paddy flooded');
   const pt = p.parts;
   add('list', 'blue', 'How the map score was made', pt ? [
-    ['Green in summer', `${Math.round(pt.green)} of 40`, miss(p.green)], ['Crack lines', `${Math.round(pt.crack)} of 18`, p.crack === undefined ? miss() : ''],
-    ['Lie of the land', `${Math.round(pt.land)} of 22`, miss(p.h)], ['Landform', `${Math.round(pt.form)} of 20`, p.form === undefined ? miss() : ''],
+    ['Green in summer', `${Math.round(pt.green)} of 40`, miss(p.green), pt.green / 40], ['Crack lines', `${Math.round(pt.crack)} of 18`, p.crack === undefined ? miss() : '', pt.crack / 18],
+    ['Lie of the land', `${Math.round(pt.land)} of 22`, miss(p.h), pt.land / 22], ['Landform', `${Math.round(pt.form)} of 20`, p.form === undefined ? miss() : '', pt.form / 20],
   ] : []);
   add('info', 'blue', 'Why this confidence', [
     ['Your bores with water depths', String(conf.mine), 'within 300 m'], ['Test bores with water depths', String(rep?.used.strikes ?? 0), 'within 15 km'],
@@ -168,23 +168,101 @@ export function sections(x) {
   return out;
 }
 
+/** Why this point: [[sign, head, text]]. */
+const whyList = ({ p, a, gw }) => [...geoChecks(p, gw).map(c => [c.sign, c.head, c.text]), ...(a ? reasons(p, a) : clueReasons(p)).filter(([, t]) => !/crack line|Landform|dyke|ground: about/i.test(t)).map(([s, t]) => [s, t, ''])];
+/** The water levels through the year: [[name, colour, [depth in feet or null, × 12]]]. */
+const yearLevels = gw => (!gw?.picks ? [] : [[gw.layered ? 'Open wells' : 'Government wells', WATER, monthlyTypical(gw, gw.lastM)], gw.deep && ['Government borewells', '#7c3aed', monthlyTypical(gw.deep, gw.lastM)]])
+  .filter(s => s && s[2].filter(v => v != null).length > 3).map(([n, c, v]) => [n, c, v.map(d => (d == null ? null : d / FT))]);
+
 /* ---------- On screen ---------- */
 const NOTE = 'Maps and nearby bores show where water is likely. Survey the ground before you drill.';
+/** The two report buttons, right under the name of a land; they stay in view while it is scrolled. */
+export const reportBar = `<div class="rp-bar"><button class="btn primary" data-a="full" disabled>${icon('doc')} View full report</button><button class="btn soft" data-a="pdf" disabled>${icon('download')} PDF</button></div>`;
+export function bindReport(root, d) {
+  const full = $('.rp-bar [data-a="full"]', root), pdf = $('.rp-bar [data-a="pdf"]', root); if (!full) return;
+  full.disabled = pdf.disabled = false; full.onclick = () => openDetails(d); pdf.onclick = () => pdfFrom(pdf, d);
+}
+
+// Which part of the report each section belongs to
+const PARTS = [['Ground', ['Depth and yield', 'Geology']], ['Water', ['Water level', 'Salt and drinking', 'Rain']], ['Use and cost', ['Motor and water', 'Crops it can water', 'Cost']], ['Land', ['Drill point', 'Bore', 'Land', 'Summer green']], ['Proof', ['How the map score was made', 'Why this confidence']]];
+const barRow = ([k, v, n, f], tint) => `<div class="rp-b"><div class="rp-bt"><span class="s">${k}${n ? `<small class="s">${esc(n)}</small>` : ''}</span><b>${esc(v)}</b></div>${f != null ? `<div class="rp-bl ${tint}"><i style="width:${Math.max(2, Math.min(100, f * 100)).toFixed(0)}%"></i></div>` : ''}</div>`;
+const tiles = rows => { let left = 1; return rows.map((r, i) => { // a tile that would stand alone in its row takes the whole row
+  const long = q => !q || String(q[1]).length > 17, wide = long(r) || (left && long(rows[i + 1])); left = wide || !left ? 1 : 0; return tile(r, wide); }).join(''); };
+const tile = ([k, v, n], wide) => `<div class="fact${wide ? ' wide' : ''}"><small>${k}</small><b>${esc(v)}</b>${n ? `<small>${esc(n)}</small>` : ''}</div>`;
+const sectionHtml = s => `<section class="fd"><h3><span class="tint ${s.tint}">${icon(s.icon)}</span><span class="s">${s.title}</span></h3>${s.extra || ''}
+  ${s.rows.some(r => r[3] != null) ? s.rows.map(r => barRow(r, s.tint)).join('') : `<div class="facts4 rp-f">${tiles(s.rows)}</div>`}${s.src ? `<p class="fd-src">Source: ${esc(s.src)}</p>` : ''}</section>`;
+
+/** Depth to water month by month, hanging down from the ground: the longest bar is the driest month. */
+function yearSvg(gw) {
+  const s = yearLevels(gw).pop(); if (!s) return '';
+  const v = s[2], known = v.filter(d => d != null), max = Math.max(...known), min = Math.min(...known), W = 320, H = 132, X = i => 6 + i * 26, h = d => Math.max(2, (84 * d) / Math.max(1, max));
+  return `<div class="rp-year"><small class="s">When water stands high and low in the year</small><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Water depth by month">
+    <line x1="0" x2="${W}" y1="18" y2="18" stroke="#8a4b1f" stroke-width="2"/>${v.map((d, i) => `<text x="${X(i) + 10}" y="12" font-size="9.5" text-anchor="middle" fill="#5b6675">${MON[i]}</text>${d == null ? '' : `<rect class="y-b" style="--i:${i}" x="${X(i)}" y="19" width="20" height="${h(d).toFixed(1)}" rx="3" fill="${d === max ? '#d97a10' : d === min ? '#1f4fe0' : '#a9bdf6'}"/>${d === max || d === min ? `<text x="${Math.min(W - 24, Math.max(24, X(i) + 10))}" y="${(h(d) + 32).toFixed(1)}" font-size="11" font-weight="700" text-anchor="middle" fill="${d === max ? '#a85a06' : '#1f4fe0'}">${d === max ? 'Lowest' : 'Highest'}</text>` : ''}`}`).join('')}</svg></div>`; // no feet here: the wells are averaged another way than for the figures beside it
+}
+const ring = (f, color, big, small, label) => `<div class="rp-r"><div class="rp-c" style="--f:${(f * 100).toFixed(0)};--c:${color}"><b translate="no">${big}<small>${small}</small></b></div><span class="s">${label}</span></div>`;
+
+function reportHtml(x, hero) {
+  const { rep, p, m, conf, village: v } = x, g = gaveWater(rep), sc = p.score, all = sections(x), why = whyList(x), tips = advice(rep, x.label), few = g?.n < 10;
+  const place = [v?.village, v?.taluk, v?.district].filter(Boolean).join(', '), size = m ? `${n2(areaUnits(m.area).acres)} acres` : '';
+  const lv = sc != null ? LEVELS.indexOf(levelOf(sc)) : null, lead = x.drilled && x.depthFt ? `Bore of ${x.depthFt} ft` : lv != null ? SAY[lv] : x.depthFt ? `Drill to ${x.depthFt} ft` : 'Depth is not known here';
+  const ground = rep && (rep.drill || rep.sources.length || rep.here?.depth) ? `<div class="gw-profile">${groundSvg(rep)}</div>` : '';
+  $('.rp-name p', hero).innerHTML = `${place ? `<span class="s" translate="no">${esc(place)}</span>` : ''}${size ? ` <span class="s">${size}</span>` : ''}`;
+  return `<section class="fd rp-ans"><div class="rp-lead${!x.drilled && lv != null ? ` l${lv}` : ''}">${lead}</div>
+      <p class="rp-do">${tips.filter(t => !/^This bore is/.test(t)).map(t => `<span class="s">${t}</span>`).join(' ')}</p>
+      <div class="facts4">${keyNumbers(rep, x.cost?.total).filter(k => (!x.drilled || k[0] !== 'Cost') && k[1] !== '–').map(factHtml).join('')}</div>
+      <div class="rp-rings">${g ? ring(g.k / g.n, '#1f4fe0', few ? g.k : g.pct, few ? `/${g.n}` : '%', `bores near gave water, within ${g.km} km`) : ''}
+        ${sc != null ? ring(sc / 100, levelOf(sc).color === '#eceff2' ? '#8593a5' : levelOf(sc).color, sc, '/100', 'map score of this point') : ''}
+        ${ring({ Low: 0.33, Medium: 0.66, High: 1 }[conf.level], { Low: '#c2410c', Medium: '#d97a10', High: '#12805c' }[conf.level], icon({ Low: 'minus', Medium: 'info', High: 'check' }[conf.level]), '', `Confidence: ${conf.level}`)}</div>
+      ${g ? '<p class="rp-small">The area’s record, not this land’s own chance.</p>' : ''}</section>
+    <nav class="rp-tabs">${PARTS.map(([n], i) => `<button data-p="${i}" class="${i ? '' : 'on'}">${n}</button>`).join('')}</nav>
+    ${PARTS.map(([n, names], i) => {
+    const list = all.filter(s => names.includes(s.title)).sort((a, b) => names.indexOf(a.title) - names.indexOf(b.title));
+    for (const s of list) if (s.title === 'Water level') s.extra = yearSvg(x.gw);
+    return `<div class="rp-part" data-part="${i}"><h3 class="fd-h">${n}</h3>${i ? '' : ground}${n === 'Proof' && why.length ? `<section class="fd"><h3><span class="tint blue">${icon('check')}</span><span class="s">Why we think so</span></h3><ul class="rp-why">${why.map(([s, h, t]) => `<li><i class="${s === '+' ? 'up' : s === '–' ? 'down' : ''}">${s === '•' ? '·' : s}</i><div><b>${h}</b>${t ? `<small>${t}</small>` : ''}</div></li>`).join('')}</ul></section>` : ''}
+      ${list.map(sectionHtml).join('')}${n === 'Proof' ? `<section class="fd"><h3><span class="tint grey">${icon('list')}</span><span class="s">Sources</span></h3>${sources(x).map(([ok, k, t]) => `<div class="fd-r"><span class="fd-i ${ok ? 'ok' : ''}">${icon(ok ? 'check' : 'minus')}</span><div class="fd-k">${k}<small>${esc(t)}</small></div></div>`).join('')}</section>` : ''}</div>`;
+  }).join('')}
+    <p class="fd-end">${NOTE}</p>`;
+}
+
+/** The land from above, with the point to drill. Not for moving about: the big map does that. */
+function miniMap(box) {
+  const map = window.L.map(box, { zoomControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false, zoomSnap: 0.25, fadeAnimation: false, zoomAnimation: false });
+  window.L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 18, maxZoom: 20, crossOrigin: true, attribution: 'Imagery © Esri, Maxar' }).addTo(map);
+  map.attributionControl.setPrefix(false).setPosition('topright');
+  let shape = null;
+  /** `x`: what is known by now; called again when the points are there. */
+  const show = x => {
+    if (x.geometry && !shape) { shape = window.L.geoJSON(x.geometry, { interactive: false, style: { color: '#fff', weight: 2.5, fillColor: '#5a82f0', fillOpacity: 0.2 } }).addTo(map); map.fitBounds(shape.getBounds(), { paddingTopLeft: [34, 34], paddingBottomRight: [34, 118], maxZoom: 18.5 }); } else if (!shape && x.lat != null) map.setView([x.lat, x.lon], 17);
+    if (x.lat == null || !x.p) return;
+    (x.a?.spots || []).slice(1).forEach((q, i) => pin(q.lat, q.lon, i + 2, 'bs-pin sm drop'));
+    pin(x.lat, x.lon, x.land && x.a.spots.length > 1 ? 1 : '', 'bs-pin drop');
+  };
+  const pin = (la, lo, html, cls) => window.L.marker([la, lo], { interactive: false, icon: window.L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="${cls}">${html}</div>` }) }).addTo(map);
+  return { show, remove: () => map.remove() };
+}
+
+/** The full report of a land, point or bore, on screen. */
 export function openDetails(d) {
-  const pn = panel({ title: 'Full details', body: '<div class="loading"><span class="spinner"></span> Putting everything together…</div>', foot: `<button class="btn primary" data-a="pdf" disabled>${icon('download')} Download PDF report</button>` });
+  let mini = null;
+  const pn = panel({ title: 'Full report', body: `<div class="rp-hero"><div class="rp-map"></div><div class="rp-name"><h2>${esc(d.title)}</h2><p>&nbsp;</p></div></div><div class="rp-rest"><section class="fd rp-ans"><div class="loading"><span class="spinner"></span> Putting everything together…</div></section></div>`, foot: `<button class="btn primary" data-a="pdf" disabled>${icon('download')} Download PDF report</button>`, onClose: () => { mini?.remove(); mini = null; } });
+  const rest = $('.rp-rest', pn.body); pn.body.classList.add('rp');
+  mini = miniMap($('.rp-map', pn.body)); mini.show({ geometry: d.geometry || d.a?.geometry, lat: d.lat, lon: d.lon });
   gather(d).then(x => {
-    pn.body.innerHTML = `<h2 class="fd-t">${esc(d.title)}</h2><p class="fd-s">Everything the app read or worked out here, with its source.</p>
-      ${sections(x).map(s => `<section class="fd"><h3><span class="tint ${s.tint}">${icon(s.icon)}</span><span class="s">${s.title}</span></h3>${s.rows.map(([k, v, n]) => `<div class="fd-r"><div class="fd-k">${k}</div><div class="fd-v"><div>${esc(v)}</div>${n ? `<small>${esc(n)}</small>` : ''}</div></div>`).join('')}${s.src ? `<p class="fd-src">Source: ${esc(s.src)}</p>` : ''}</section>`).join('')}
-      <h3 class="fd-h">Sources</h3><section class="fd">${sources(x).map(([ok, n, t]) => `<div class="fd-r"><span class="fd-i ${ok ? 'ok' : ''}">${icon(ok ? 'check' : 'minus')}</span><div class="fd-k">${n}<small>${esc(t)}</small></div></div>`).join('')}</section>
-      <p class="fd-end">${NOTE}</p>`;
+    if (!mini) return; // closed meanwhile
+    rest.innerHTML = reportHtml(x, $('.rp-hero', pn.body)); rise(rest.children);
+    mini.show(x); playSeen(pn.body);
+    const tabs = $$('.rp-tabs button', pn.body), parts = $$('.rp-part', pn.body), bar = $('.rp-tabs', pn.body); let going = 0;
+    const lit = i => { if (!tabs[i].classList.contains('on')) bar.scrollLeft = tabs[i].offsetLeft - 60; tabs.forEach((t, j) => t.classList.toggle('on', i === j)); };
+    tabs.forEach((t, i) => { t.onclick = () => { going = Date.now() + 250; lit(i); pn.body.scrollTop = parts[i].offsetTop - bar.offsetHeight - 4; rise(parts[i].children); }; });
+    pn.body.onscroll = () => { if (Date.now() < going) return; const y = pn.body.scrollTop + bar.offsetHeight + 60; lit(Math.max(0, parts.reduce((k, q, i) => (q.offsetTop <= y ? i : k), 0))); };
     const b = $('[data-a="pdf"]', pn.el); b.disabled = false; b.onclick = () => pdfFrom(b, d, x);
-  }).catch(err => { console.error(err); pn.body.innerHTML = `<p class="note warn">Could not work this out just now: ${esc(err.message)}</p>`; });
+  }).catch(err => { console.error(err); rest.innerHTML = `<section class="fd rp-ans"><p class="note warn">Could not work this out just now: ${esc(err.message)}</p></section>`; });
   return pn;
 }
 
 /** Makes the PDF with the button showing that it is working, then offers to save or share it. */
 export async function pdfFrom(btn, d, x) {
-  const was = [...btn.childNodes]; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Making the PDF…';
+  const was = [...btn.childNodes]; btn.disabled = true; btn.innerHTML = `<span class="spinner"></span> ${btn.closest('.rp-bar') ? 'PDF' : 'Making the PDF…'}`;
   try {
     const file = await makePdf(x || await gather(d)), p = popover(`<h3>Your report is ready</h3><p class="small muted">PDF · ${(file.size / 1048576).toFixed(1)} MB</p>
       <div class="row"><button class="btn" data-a="share">${icon('share')} Share</button><button class="btn primary" data-a="save">${icon('download')} Download</button></div>`);
@@ -194,12 +272,12 @@ export async function pdfFrom(btn, d, x) {
 }
 
 /* ---------- The PDF ---------- */
-const L = 36, R = PW - 36, W = R - L, TOP = 74, END = PH - 58;
+const NAVY = '#12307f', L = 36, R = PW - 36, W = R - L, TOP = 74, END = PH - 58;
 /** Text in the app's language; bold marks from the screens are taken off. */
 const tr = s => { let i = 0; const open = []; return translate(String(s).replace(/<(\/?)b>/g, (_, c) => { if (c) return `</b:${open.pop()}>`; open.push(i); return `<b:${i++}>`; })).replace(/<[^>]+>/g, ''); };
 
 /** Satellite picture of a box [s, w, n, e], put on the page: gives (lat, lon) → [x, y]. */
-async function satellite(pdf, box, x, y, w, h, { r = 8, dark = 0 } = {}) {
+async function satellite(pdf, box, x, y, w, h, { r = 8, dark = 0, by: note = [x + 5, y + h - 15] } = {}) {
   const [s, we, n, e] = box, X = lo => (lo + 180) / 360, Y = la => { const v = Math.sin((la * Math.PI) / 180); return 0.5 - Math.log((1 + v) / (1 - v)) / (4 * Math.PI); };
   const u = Math.min(w / (X(e) - X(we)), h / (Y(s) - Y(n))), cx = (X(we) + X(e)) / 2, cy = (Y(s) + Y(n)) / 2, at = (la, lo) => [x + w / 2 + (X(lo) - cx) * u, y + h / 2 + (Y(la) - cy) * u];
   const z = Math.min(18, Math.max(3, Math.round(Math.log2(u / 256) + 1))), k = 2 ** z, side = u / k, jobs = [];
@@ -211,7 +289,7 @@ async function satellite(pdf, box, x, y, w, h, { r = 8, dark = 0 } = {}) {
     if (dark) { pdf.c.fillStyle = `rgba(6,32,47,${dark})`; pdf.c.fillRect(x, y, w, h); }
   });
   const by = tiles.length ? 'Imagery © Esri, Maxar, Earthstar Geographics' : 'Satellite picture not available now';
-  const bw = pdf.width(by, 6) + 8; pdf.rect(x + 5, y + h - 15, bw, 10.5, { fill: 'rgba(255,255,255,.8)', r: 2 }); pdf.text(by, x + 9, y + h - 14.2, { size: 6, color: '#333' });
+  const bw = pdf.width(by, 6) + 8, bx = note[0] < 0 ? -note[0] - bw : note[0]; pdf.rect(bx, note[1], bw, 10.5, { fill: 'rgba(255,255,255,.8)', r: 2 }); pdf.text(by, bx + 4, note[1] + 0.8, { size: 6, color: '#333' });
   return at;
 }
 function tag(pdf, s, x, y, left) {
@@ -225,17 +303,19 @@ function pair(pdf, [k, v, n], x, y, w, dry) {
 }
 const tick = (pdf, ok, x, y) => { pdf.dot(x, y, 4.2, ok ? '#12805c' : '#b86e0a'); pdf.line(ok ? [[x - 2, y], [x - 0.5, y + 1.6], [x + 2.1, y - 1.5]] : [[x - 2, y], [x + 2, y]], { color: '#fff', lw: 1.1, cap: 'round' }); };
 
+const TINT = { blue: ['#e6ebfd', '#1f4fe0'], earth: ['#f4ebe1', '#8a4b1f'], green: ['#e0f3ea', '#0f7a53'], orange: ['#fdeedb', '#b45f06'], grey: ['#e9edf2', '#475569'] }, glyphs = new Map();
+
 export async function makePdf(x) {
   const pdf = new Pdf({ tr, shrink: document.documentElement.lang === 'ta' ? 0.9 : 1 }), logo = await loadImage('icons/icon.svg');
-  const head = () => {
-    pdf.page();
-    if (logo) pdf.c.drawImage(logo, L, 26, 27, 27);
-    pdf.text('LandWell', L + 35, 30, { size: 14, w: 700, raw: true });
-    pdf.text('Groundwater survey report', R, 26, { size: 11, w: 700, align: 'right' }); pdf.text(`#${x.no} · ${x.date}`, R, 42, { size: 7.8, color: MUTED, align: 'right', raw: true });
-    pdf.line([[L, 61], [R, 61]], { color: BLUE, lw: 1.2 });
+  const brand = () => {
+    if (logo) pdf.c.drawImage(logo, L, 12, 24, 24);
+    pdf.text('LandWell', L + 31, 14.5, { size: 13, w: 700, color: '#fff', raw: true });
+    pdf.text('Groundwater survey report', R, 11, { size: 9.6, w: 700, color: '#fff', align: 'right' }); pdf.text(`#${x.no} · ${x.date}`, R, 24.5, { size: 7.2, color: 'rgba(255,255,255,.78)', align: 'right', raw: true });
   };
-  const title = (s, y, size = 12.5) => pdf.text(s, L, y, { size, w: 700 }) + 3;
-  await cover(pdf, x, head); await below(pdf, x, head, title); details(pdf, x, head, title); survey(pdf, x, head, title);
+  const head = () => { pdf.page(); pdf.rect(0, 0, PW, 48, { fill: NAVY }); brand(); };
+  const title = (s, y, size = y === TOP ? 17 : 12.5) => pdf.text(s, L, y, { size, w: 700 }) + 3;
+  glyphs.clear(); await Promise.all(sections(x).map(async q => glyphs.set(q.title, await loadImage(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="none" stroke="${TINT[q.tint][1]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[q.icon]}</svg>`))));
+  await cover(pdf, x, brand); await below(pdf, x, head, title); details(pdf, x, head, title); survey(pdf, x, head, title);
   if (x.flow) await streams(pdf, x, head, title);
   bores(pdf, x, head, title);
   pdf.pages.forEach((pg, i) => {
@@ -248,70 +328,68 @@ export async function makePdf(x) {
 }
 
 /* Page 1: the land, the answer and the point */
-async function cover(pdf, x, head) {
-  head(); const { a, geometry, m, rep, p, cost } = x, spots = x.land ? a.spots : [{ lat: x.lat, lon: x.lon, score: p.score }], name = x.drilled ? 'Bore' : 'Drill point';
-  let y = pdf.text(x.title, L, TOP, { size: 18, w: 700, max: W, fit: true });
-  const v = x.village, place = [v?.village, v?.taluk, v?.district].filter(Boolean).join(', ');
-  y = pdf.text([place, fmtLatLon(...(m ? m.center : [x.lat, x.lon])), m && tr(`${n2(areaUnits(m.area).acres)} acres`)].filter(Boolean).join(' · '), L, y + 1, { size: 8.6, color: MUTED, raw: true }) + 7;
-  const loc = makeLocal(...(m ? m.center : [x.lat, x.lon])), xy = geometry ? polygonsOf(geometry).flatMap(r => r[0]).map(c => loc.fwd(...c)) : [[0, 0]], half = Math.max(110, ...xy.map(q => Math.hypot(...q))) * 1.35;
-  const [w0, s0] = loc.inv(-half, -half), [e0, n1] = loc.inv(half, half), mh = 318, at = await satellite(pdf, [s0, w0, n1, e0], L, y, W, mh);
-  pdf.inside(L, y, W, mh, 8, () => {
-    if (geometry) outline(pdf, at, geometry, { color: '#fff', lw: 1.8, fill: 'rgba(90,130,240,.22)' });
+async function cover(pdf, x, brand) {
+  pdf.page(); const { a, geometry, m, rep, p, cost } = x, spots = x.land ? a.spots : [{ lat: x.lat, lon: x.lon, score: p.score }], name = x.drilled ? 'Bore' : 'Drill point', c = pdf.c;
+  const loc = makeLocal(...(m ? m.center : [x.lat, x.lon])), xy = geometry ? polygonsOf(geometry).flatMap(r => r[0]).map(c => loc.fwd(...c)) : [[0, 0]], half = Math.max(90, ...xy.map(q => Math.hypot(...q))) * 1.95;
+  const [w0, s0] = loc.inv(-half, -half), [e0, n1] = loc.inv(half, half), mh = 418, at = await satellite(pdf, [s0, w0, n1, e0], 0, 0, PW, mh, { r: 0, by: [-(PW - 6), 52] });
+  const shade = (y0, y1, a0, a1) => { const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, `rgba(9,22,62,${a0})`); g.addColorStop(1, `rgba(9,22,62,${a1})`); c.fillStyle = g; c.fillRect(0, y0, PW, y1 - y0); };
+  pdf.inside(0, 0, PW, mh, 0, () => {
+    shade(0, 90, 0.85, 0); shade(mh - 175, mh, 0, 0.94);
+    if (geometry) outline(pdf, at, geometry, { color: '#fff', lw: 2, fill: 'rgba(90,130,240,.22)' });
     for (const b of getWells().filter(b => b.id !== x.firstId && !['candidate', 'recharge'].includes(b.status))) {
-      const [bx, by] = at(b.lat, b.lon); if (bx < L || bx > R || by < y || by > y + mh) continue;
+      const [bx, by] = at(b.lat, b.lon); if (bx < 10 || bx > PW - 30 || by < 66 || by > mh - 110) continue;
       pdf.dot(bx, by, 4, (STATUS[b.status] || STATUS.working).color, '#fff'); pdf.text(b.code, bx + 6, by - 5, { size: 7, w: 700, color: '#fff', raw: true });
     }
-    spots.slice(1).forEach((q, i) => { const c = at(q.lat, q.lon); pdf.dot(...c, 6.5, '#fff', '#0c1422', 1); pdf.text(String(i + 2), c[0], c[1] - 5.8, { size: 8, w: 700, align: 'center', raw: true }); });
-    const c = at(x.lat, x.lon); pdf.dot(...c, 11, 'rgba(255,255,255,.18)', '#fff', 0.9); pdf.dot(...c, 5.2, DRILL, '#fff', 2);
-    tag(pdf, x.depthFt ? `${tr(name)} · ${tr(`${x.depthFt} ft`)}` : tr(name), c[0], c[1], c[0] - L > 170);
+    spots.slice(1).forEach((q, i) => { const c = at(q.lat, q.lon); pdf.dot(...c, 7, '#fff', '#0c1422', 1); pdf.text(String(i + 2), c[0], c[1] - 5.8, { size: 8, w: 700, align: 'center', raw: true }); });
+    const c = at(x.lat, x.lon); pdf.dot(...c, 12, 'rgba(255,255,255,.18)', '#fff', 0.9); pdf.dot(...c, 5.6, DRILL, '#fff', 2);
+    tag(pdf, x.depthFt ? `${tr(name)} · ${tr(`${x.depthFt} ft`)}` : tr(name), c[0], c[1], c[0] > PW / 2);
   });
-  y += mh + 7;
-  let kx = L + 4;
-  for (const [col, t, sq] of [[DRILL, name], spots.length > 1 && ['#ffffff', 'Other good points'], geometry && ['#dfe6fb', 'Land', 1]].filter(Boolean)) {
-    if (sq) pdf.rect(kx - 3.5, y + 2.5, 12, 7, { fill: col, stroke: '#64748b', lw: 0.7 }); else pdf.dot(kx, y + 6, 3.2, col, '#64748b', 0.6);
-    pdf.text(t, kx + (sq ? 12 : 7), y, { size: 7.6, color: MUTED }); kx += pdf.width(t, 7.6) + (sq ? 28 : 24);
-  }
-  y += 19;
-  // The answer: how many bores near gave water, and where this point stands on the map
-  const g = gaveWater(rep), sc = p.score, gx = L + W * 0.47, gw = W * 0.53;
-  pdf.text(g ? 'Bores near that gave water' : 'Score on the map', L, y, { size: 8, color: MUTED });
-  const big = g ? (g.n < 10 ? `${g.k}/${g.n}` : `${g.pct}%`) : sc != null ? `${sc}` : '–', bw = pdf.width(big, 28, 800); pdf.text(big, L, y + 8, { size: 28, w: 800, raw: true });
+  brand();
+  const v = x.village, place = [v?.village, v?.taluk, v?.district].filter(Boolean).join(', ');
+  let y = pdf.text(x.title, L, mh - 88, { size: 25, w: 800, color: '#fff', max: W, fit: true, raw: true });
+  pdf.text([place, fmtLatLon(...(m ? m.center : [x.lat, x.lon])), m && tr(`${n2(areaUnits(m.area).acres)} acres`)].filter(Boolean).join(' · '), L, y - 2, { size: 9, color: 'rgba(255,255,255,.88)', raw: true, max: W, fit: true });
+  // The answer, on a card over the picture
+  const cy = mh - 32, ch = 146, pad = 16; c.save(); c.shadowColor = 'rgba(15,27,45,.22)'; c.shadowBlur = 40; c.shadowOffsetY = 10; pdf.rect(L, cy, W, ch, { fill: '#fff', r: 12 }); c.restore();
+  const g = gaveWater(rep), sc = p.score, ix = L + pad, iw = W - pad * 2, gx = ix + iw * 0.5, gw = iw * 0.5; y = cy + 13;
+  pdf.text(g ? 'Bores near that gave water' : 'Score on the map', ix, y, { size: 8, color: MUTED });
+  const big = g ? (g.n < 10 ? `${g.k}/${g.n}` : `${g.pct}%`) : sc != null ? `${sc}` : '–', bw = pdf.width(big, 28, 800); pdf.text(big, ix, y + 8, { size: 28, w: 800, raw: true });
   const t = g ? `${g.n < 10 ? '' : `${g.k} of ${g.n} `}within ${g.km} km` : sc != null ? 'out of 100' : 'not known', pill = pdf.width(t, 8.2, 600) + 22, col = !g ? ['#e7edfb', '#1e3a8a'] : g.pct < 50 ? ['#fde3df', '#a32718'] : g.pct < 75 ? ['#fdeed0', '#8a5200'] : g.km <= 5 ? ['#dcf3e6', '#0f6b42'] : ['#e7edfb', '#1e3a8a'];
-  if (g) pdf.text('The area’s record, not this land’s own chance.', L, y + 41, { size: 7.4, color: MUTED });
-  pdf.rect(L + bw + 9, y + 20, pill, 17, { fill: col[0], r: 5 }); pdf.dot(L + bw + 17, y + 28.5, 2, col[1]); pdf.text(t, L + bw + 23, y + 22.6, { size: 8.2, w: 600, color: col[1] });
+  pdf.rect(ix + bw + 9, y + 20, pill, 17, { fill: col[0], r: 5 }); pdf.dot(ix + bw + 17, y + 28.5, 2, col[1]); pdf.text(t, ix + bw + 23, y + 22.6, { size: 8.2, w: 600, color: col[1] });
+  if (g) pdf.text('The area’s record, not this land’s own chance.', ix, y + 43, { size: 7.2, color: MUTED, max: iw * 0.46, fit: true });
   if (sc != null) {
-    let bx = gx; LEVELS.forEach((l, i) => { const ww = (gw * (Math.min(100, l.upTo) - (i ? LEVELS[i - 1].upTo : 0))) / 100; pdf.rect(bx, y + 7, ww - 1, 6, { fill: l.color, stroke: '#9aa5b3', lw: 0.3 }); bx += ww; });
-    pdf.rect(gx + (gw * Math.min(98, Math.max(2, sc))) / 100 - 2, y + 3, 4, 14, { fill: INK, stroke: '#fff', lw: 1.2, r: 2 });
-    pdf.text('Weak', gx, y + 18, { size: 7.4, color: MUTED }); pdf.text('Usual', gx + gw * 0.435, y + 18, { size: 7.4, color: MUTED, align: 'center' }); pdf.text('Best', R, y + 18, { size: 7.4, color: MUTED, align: 'right' });
-    pdf.text(`${tr('Map score')} ${sc}/100 · ${tr(SAY[LEVELS.indexOf(levelOf(sc))])}`, gx, y + 29, { size: 7.8, color: '#2b3a4e', max: gw, fit: true, raw: true });
+    pdf.text(`${tr('Map score')} ${sc}/100 · ${tr(SAY[LEVELS.indexOf(levelOf(sc))])}`, gx, y, { size: 8, color: MUTED, max: gw, fit: true, raw: true });
+    let bx = gx; LEVELS.forEach((l, i) => { const ww = (gw * (Math.min(100, l.upTo) - (i ? LEVELS[i - 1].upTo : 0))) / 100; pdf.rect(bx, y + 21, ww - 1, 8, { fill: l.color, stroke: '#9aa5b3', lw: 0.3 }); bx += ww; });
+    pdf.rect(gx + (gw * Math.min(98, Math.max(2, sc))) / 100 - 2, y + 17, 4, 16, { fill: INK, stroke: '#fff', lw: 1.2, r: 2 });
+    pdf.text('Weak', gx, y + 35, { size: 7.2, color: MUTED }); pdf.text('Usual', gx + gw * 0.435, y + 35, { size: 7.2, color: MUTED, align: 'center' }); pdf.text('Best', gx + gw, y + 35, { size: 7.2, color: MUTED, align: 'right' });
   }
-  y += 56;
-  const tw = (W - 24) / 4;
-  keyNumbers(rep, cost?.total).filter(k => !x.drilled || k[0] !== 'Cost').forEach(([k, val, n], i) => {
-    const tx = L + i * (tw + 8); pdf.rect(tx, y, tw, 47, { fill: TILE, r: 6 }); pdf.text(k, tx + 8, y + 6, { size: 7.6, color: MUTED, max: tw - 14, fit: true });
-    pdf.text(val, tx + 8, y + 17, { size: 11, w: 700, max: tw - 14, fit: true }); if (n) pdf.text(n, tx + 8, y + 33, { size: 6.8, color: MUTED, max: tw - 14, fit: true });
+  y = cy + 78; pdf.line([[ix, y - 7], [ix + iw, y - 7]]);
+  const keys = keyNumbers(rep, cost?.total).filter(k => !x.drilled || k[0] !== 'Cost'), tw = iw / keys.length;
+  keys.forEach(([k, val, n], i) => {
+    const tx = ix + i * tw + (i ? 10 : 0), mw = tw - (i ? 16 : 8); if (i) pdf.line([[tx - 10, y], [tx - 10, y + 50]]);
+    pdf.text(k, tx, y, { size: 7.6, color: MUTED, max: mw, fit: true }); pdf.text(val, tx, y + 11, { size: 13.5, w: 800, color: NAVY, max: mw, fit: true }); if (n) pdf.text(n, tx, y + 32, { size: 7.2, color: MUTED, max: mw, fit: true });
   });
-  y += 57;
-  y = pdf.text(x.drilled ? 'This bore' : 'Recommended', L, y, { size: 12, w: 700 }) + 1;
-  y = pdf.text(advice(rep, x.label).map(tr).join(' '), L, y, { size: 8.8, color: '#2b3a4e', max: W, raw: true }) + 8;
+  y = cy + ch + 20;
+  const y0 = y; y = pdf.text(x.drilled ? 'This bore' : 'Recommended', L + 14, y, { size: 13, w: 700 }) + 1;
+  y = pdf.text(advice(rep, x.label).map(tr).join(' '), L + 14, y, { size: 9.4, color: '#2b3a4e', max: W - 14, raw: true, lh: 1.5 }) + 2; pdf.rect(L, y0 + 1, 3.5, y - y0 - 2, { fill: BLUE, r: 1.7 }); y += 14;
   // The point: numbers to type, a link to tap, a code to scan from paper
-  const url = mapsUrl(x.lat, x.lon), bh = Math.min(104, END - y - 4), q = qr(url), qs = (bh - 20) / q.length, qx = R - 10 - qs * q.length;
-  pdf.rect(L, y, W, bh, { stroke: LINE, r: 7, lw: 1 });
-  let ty = pdf.text(name, L + 12, y + 9, { size: 7.8, color: MUTED }); ty = pdf.text(fmtLatLon(x.lat, x.lon), L + 12, ty, { size: 13, w: 700, raw: true });
-  ty = pdf.text('Open in Google Maps', L + 12, ty + 1, { size: 9, w: 600, color: BLUE, link: url }) + 3;
-  spots.slice(1).forEach((o, i) => { if (ty < y + bh - 13) ty = pdf.text(`${tr(`Point ${i + 2}`)}: ${fmtLatLon(o.lat, o.lon)} · ${o.score ?? '–'}/100`, L + 12, ty, { size: 7.8, color: MUTED, raw: true, link: mapsUrl(o.lat, o.lon) }); });
+  const url = mapsUrl(x.lat, x.lon), bh = Math.min(112, END - y - 4), q = qr(url), qs = (bh - 20) / q.length, qx = R - 10 - qs * q.length;
+  pdf.rect(L, y, W, bh, { fill: '#f4f6fd', r: 10 });
+  let ty = pdf.text(name, L + 14, y + 11, { size: 7.8, color: MUTED }); ty = pdf.text(fmtLatLon(x.lat, x.lon), L + 14, ty, { size: 15, w: 800, raw: true });
+  ty = pdf.text('Open in Google Maps', L + 14, ty + 1, { size: 9, w: 600, color: BLUE, link: url }) + 3;
+  spots.slice(1).forEach((o, i) => { if (ty < y + bh - 13) ty = pdf.text(`${tr(`Point ${i + 2}`)}: ${fmtLatLon(o.lat, o.lon)} · ${o.score ?? '–'}/100`, L + 14, ty, { size: 7.8, color: MUTED, raw: true, link: mapsUrl(o.lat, o.lon) }); });
+  pdf.rect(qx - 5, y + 5, qs * q.length + 10, qs * q.length + 10, { fill: '#fff', r: 6 });
   q.forEach((row, i) => row.forEach((on, j) => { if (on) pdf.rect(qx + j * qs, y + 10 + i * qs, qs + 0.12, qs + 0.12, { fill: '#000' }); })); pdf.link(qx, y + 10, qs * q.length, qs * q.length, url);
-  pdf.text('Scan to walk there', qx - 12, y + bh / 2 - 7, { size: 8.6, w: 600, align: 'right' });
+  pdf.text('Scan to walk there', qx - 16, y + bh / 2 - 7, { size: 8.6, w: 600, align: 'right' });
 }
 
 /* Page 2: the ground below, the reasons and the sources */
 async function below(pdf, x, head, title) {
-  head(); const { rep, p, a, gw } = x, rx = L + W * 0.52, rw = R - rx; let y = title(x.drilled ? 'Below this bore' : 'Below this point', TOP);
+  head(); const { rep } = x, rx = L + W * 0.52, rw = R - rx; let y = title(x.drilled ? 'Below this bore' : 'Below this point', TOP);
   if (rep && (rep.drill || rep.sources.length || rep.here)) {
-    const H = 540, sh = 660, im = await loadImage(groundSvg(rep, { tr, H: sh, W: 335 })); if (im) pdf.c.drawImage(im, L - 8, y + 2, (H * 335) / sh, H);
+    const H = 540, sh = 660, im = await loadImage(groundSvg(rep, { tr, H: sh, W: 335 })); pdf.rect(L, y + 2, W * 0.49, H + 10, { stroke: LINE, r: 10 }); if (im) pdf.c.drawImage(im, L - 2, y + 8, (H * 335) / sh, H);
   } else pdf.text('No drilled bore is on record near here, so depth cannot be told.', L, y, { size: 8.8, color: MUTED, max: W * 0.45 });
-  const all = [...geoChecks(p, gw).map(c => [c.sign, c.head, c.text]), ...(a ? reasons(p, a) : clueReasons(p)).filter(([, t]) => !/crack line|Landform|dyke|ground: about/i.test(t)).map(([s, t]) => [s, t, ''])];
-  y = TOP; if (all.length) y = pdf.text('Why we think so', rx, y, { size: 12.5, w: 700 }) + 4;
+  const all = whyList(x);
+  y = TOP + 3; if (all.length) y = pdf.text('Why we think so', rx, y, { size: 12.5, w: 700 }) + 4;
   for (const [s, h, t] of all.slice(0, 9)) {
     if (y > 440) break;
     const c = s === '+' ? ['#dbe8fb', BLUE] : s === '–' ? ['#fbe4d3', '#a5460f'] : ['#e8ecf1', MUTED]; pdf.dot(rx + 5.5, y + 6, 5.5, c[0]); pdf.text(s === '•' ? '·' : s, rx + 5.5, y + 0.2, { size: 8.5, w: 700, color: c[1], align: 'center', raw: true });
@@ -326,18 +404,29 @@ async function below(pdf, x, head, title) {
   pdf.text('The layers are drawn to explain. Depths come from bores drilled near, and can be 10 m off or more here.', L + 12, by + 22, { size: 7.8, color: MUTED, max: W - 24, fit: true });
 }
 
-/* Page 3 on: every section, in two columns */
+/* Page 3 on: every section as a card, in two columns */
 function details(pdf, x, head, title) {
-  const cw = (W - 24) / 2; let col = 0, top = 0, y = 0;
-  const start = first => { head(); top = first ? pdf.text('Everything the app read or worked out here, with its source.', L, title('Full details', TOP, 13) - 1, { size: 8.4, color: MUTED }) + 8 : TOP + 4; y = top; col = 0; };
-  const draw = (s, cx, y0, dry) => { let v = pdf.text(s.title, cx, y0, { size: 10.2, w: 700, dry }) + 2; for (const r of s.rows) v = pair(pdf, r, cx, v, cw, dry); if (s.src) v = pdf.text(`Source: ${s.src}`, cx, v, { size: 6.8, color: '#7b8694', max: cw, dry }); return v + 11; };
+  const GAP = 14, cw = (W - GAP) / 2, P = 11; let col = 0, top = 0, y = 0;
+  const start = first => { head(); top = first ? pdf.text('Everything the app read or worked out here, with its source.', L, title('Full details', TOP) - 2, { size: 8.6, color: MUTED }) + 9 : TOP; y = top; col = 0; };
+  const inner = (s, cx, y0, dry) => {
+    const ix = cx + P, iw = cw - P * 2, [bg, fg] = TINT[s.tint]; let v = y0 + P;
+    if (!dry) { pdf.rect(ix, v, 19, 19, { fill: bg, r: 5.5 }); const im = glyphs.get(s.title); if (im) pdf.c.drawImage(im, ix + 4, v + 4, 11, 11); }
+    pdf.text(s.title, ix + 26, v + 1.6, { size: 10.8, w: 700, dry, max: iw - 26, fit: true }); v += 25;
+    for (const [k, val, n, f] of s.rows) {
+      if (f == null) { v = pair(pdf, [k, val, n], ix, v, iw, dry); continue; }
+      const a = pdf.text(n ? `${tr(k)} · ${tr(n)}` : tr(k), ix, v, { size: 8.2, color: MUTED, max: iw * 0.7, raw: true, dry }); pdf.text(val, ix + iw, v, { size: 8.4, w: 600, align: 'right', dry });
+      if (!dry) { pdf.rect(ix, a + 1.5, iw, 4, { fill: '#e9edf4', r: 2 }); pdf.rect(ix, a + 1.5, Math.max(4, iw * Math.min(1, f)), 4, { fill: fg, r: 2 }); } v = a + 9;
+    }
+    if (s.src) v = pdf.text(`Source: ${s.src}`, ix, v + 1, { size: 6.8, color: '#7b8694', max: iw, dry });
+    return v + P - 2;
+  };
   start(true);
-  const list = sections(x).map(s => ({ s, h: draw(s, 0, 0, true) })); let left = list.reduce((t, i) => t + i.h, 0), half = Infinity;
+  const list = sections(x).map(s => ({ s, h: inner(s, 0, 0, true) + 9 })); let left = list.reduce((t, i) => t + i.h, 0), half = Infinity;
   const fits = () => { half = left <= (END - top) * 1.8 ? left / 2 : Infinity; }; // the last page: two columns of about the same length
   fits();
   for (const { s, h } of list) {
-    if (y > top && (y + h > END || (!col && y - top + h / 2 > half))) { if (col) { start(false); fits(); } else { col = 1; y = top; } }
-    y = draw(s, L + col * (cw + 24), y); left -= h;
+    if (y > top && (y + h - 9 > END || (!col && y - top + h / 2 > half))) { if (col) { start(false); fits(); } else { col = 1; y = top; } }
+    const cx = L + col * (cw + GAP); pdf.rect(cx, y, cw, h - 9, { fill: '#fff', stroke: LINE, r: 9 }); inner(s, cx, y); y += h; left -= h;
   }
 }
 
@@ -428,17 +517,17 @@ function bores(pdf, x, head, title) {
     y = pdf.text('Green: your bores. The rest are government test bores (CGWB), with the year drilled.', L, y + 2, { size: 7.4, color: MUTED, max: W }) + 16;
   }
   if (!gw?.picks) return;
-  const series = [[gw.layered ? 'Open wells' : 'Government wells', WATER, monthlyTypical(gw, gw.lastM)], gw.deep && ['Government borewells', '#7c3aed', monthlyTypical(gw.deep, gw.lastM)]].filter(s => s && s[2].filter(v => v != null).length > 3);
+  const series = yearLevels(gw);
   if (!series.length) return;
   y = title('Water level through the year', y);
-  const all = series.flatMap(s => s[2]).filter(v => v != null).map(v => v / FT), max = Math.max(...all), min = Math.min(...all), st = [1, 2, 5, 10, 20, 50, 100, 200].find(s => (max - min) / s <= 5) || 500, lo = Math.max(0, Math.floor(min / st) * st), hi = Math.ceil((max + 0.01) / st) * st, x0 = L + 30, xw = W - 34;
+  const all = series.flatMap(s => s[2]).filter(v => v != null), max = Math.max(...all), min = Math.min(...all), st = [1, 2, 5, 10, 20, 50, 100, 200].find(s => (max - min) / s <= 5) || 500, lo = Math.max(0, Math.floor(min / st) * st), hi = Math.ceil((max + 0.01) / st) * st, x0 = L + 30, xw = W - 34;
   let kx = L; for (const [n, c] of series) { pdf.dot(kx + 4, y + 6, 3, c); pdf.text(n, kx + 11, y, { size: 8 }); kx += pdf.width(n, 8) + 28; }
   y += 18; const h = Math.min(190, END - y - 40), Y = v => y + (h * (v - lo)) / (hi - lo), X = i => x0 + (xw * (i + 0.5)) / 12;
   for (let v = lo; v <= hi; v += st) { pdf.line([[x0, Y(v)], [R, Y(v)]], { lw: 0.6 }); pdf.text(`${v} ft`, x0 - 5, Y(v) - 5.5, { size: 7.6, color: MUTED, align: 'right' }); }
   MON.forEach((n, i) => pdf.text(n, X(i), y + h + 4, { size: 7.6, color: MUTED, align: 'center' }));
   for (const [, c, v] of series) {
     let part = []; const flush = () => { if (part.length > 1) pdf.line(part, { color: c, lw: 1.8 }); part.forEach(q => pdf.dot(...q, 2.4, c, '#fff', 0.8)); part = []; };
-    v.forEach((d, i) => (d == null ? flush() : part.push([X(i), Y(d / FT)]))); flush();
+    v.forEach((d, i) => (d == null ? flush() : part.push([X(i), Y(d)]))); flush();
   }
   pdf.text('Depth below ground, typical of the last 3 years. Lower on the chart means deeper water.', L, y + h + 18, { size: 7.4, color: MUTED, max: W });
 }

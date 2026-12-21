@@ -13,7 +13,7 @@ import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, bore
 import { rainLost, openHarvest } from './harvest.js';
 import { lphToInch } from './pumpcalc.js';
 import { keyNumbers, gaveWater, advice, groundSvg, factHtml } from './report.js';
-import { SAY, trust, openDetails, pdfFrom } from './fullreport.js';
+import { SAY, trust, reportBar, bindReport } from './fullreport.js';
 import { costAt, getCostRates, openDrillCost } from './drillcost.js';
 import { sheet, toast, esc, icon, shareOrDownload, playSeen, countUp, $, $$ } from './ui.js';
 import { db, uid } from './db.js';
@@ -43,6 +43,7 @@ export function showPlot(c, on, state = 'half') {
   const my = ++seq, a = areaUnits(measurePolygon(c.geometry).area);
   const b = sheet.show(`<div class="sh-head"><h2>${esc(c.name)}<span class="sub">${esc(c.sub || '')}</span></h2><button class="sh-close" data-a="close" aria-label="Close">${icon('close')}</button></div>
     <div class="pl-size"><b>${sizeText(a)}</b><span>${a.acres >= 1 ? `${n2(a.cents)} cents` : `${n2(a.acres)} acres`}</span><span>${n0(a.m2)} sq. m</span></div>
+    ${reportBar}
     ${c.warn || ''}
     <div id="plMain"><div class="loading"><span class="spinner"></span> Reading 3 summers of satellite images, crack lines and ground height…</div></div>
     <div id="plMore"></div>
@@ -101,14 +102,11 @@ function outlook(c, b, alive, lv) {
       ${meter(best.score)}<p class="ol-sub"><b>Map score ${best.score}/100</b> · <span class="s">${SAY[lv]}</span>${a.betterThan != null ? ` · <span class="s">${a.betterThan >= 50 ? `better than ${a.betterThan}%` : `lower than ${Math.min(99, 100 - a.betterThan)}%`} of land within 1 km</span>` : ''}</p>
       <div class="facts4">${rep === undefined ? '<p class="small muted">Reading drilled bores nearby…</p>' : keyNumbers(rep, cost).map(factHtml).join('')}</div>
       ${rep === undefined ? '' : `<p class="ol-do">${advice(rep, a.spots.length > 1 ? 'point 1' : 'the marked point').map(t => `<span class="s">${t}</span>`).join(' ')}</p>`}
-      <div class="row ol-b"><button class="btn primary" data-a="full">${icon('doc')} View full report</button><button class="btn sq" data-a="share2" aria-label="Share">${icon('share')}</button></div>
-      <button class="btn soft" data-a="pdf">${icon('download')} Download PDF report</button>`;
+`;
     countUp($('.ol-n span', box), big);
     if (rep !== undefined) box.classList.add('seen');
-    $('[data-a="full"]', box).onclick = () => openDetails(d);
-    $('[data-a="pdf"]', box).onclick = e => pdfFrom(e.currentTarget, d);
-    $('[data-a="share2"]', box).onclick = () => $('[data-a="share"]', b).click();
   };
+  bindReport(b, d);
   show(undefined);
   const r = c.res; r.facts ??= pointFacts(best.lat, best.lon).catch(() => ({ rep: null, own: [] }));
   Promise.all([r.facts, getCostRates()]).then(([{ rep, own }, rates]) => {
@@ -143,7 +141,7 @@ function fill(c, b, alive) {
       <ul class="bs-r">${reasons(p, a).slice(0, 4).map(([s, t]) => `<li><b class="${s === '+' ? 'g' : s === '–' ? 'r' : ''}">${s}</b><span>${esc(t)}</span></li>`).join('')}</ul>
       <div class="row"><button class="btn small" data-walk="${i}">${icon('nav')} Save and walk there</button><button class="btn small" data-check="${i}">${icon('site')} Full check</button></div></div></div>`).join('')}
     ${a.spots.length >= 2 ? `<button class="btn" style="width:100%" data-a="cmpspots">${icon('chart')} Compare the ${a.spots.length} points</button>` : ''}`;
-  if (!a.wetField) outlook(c, b, alive, lv);
+  if (a.wetField) $('.rp-bar', b).remove(); else outlook(c, b, alive, lv);
   const rec = async i => {
     const p = a.spots[i], r = { id: uid(), code: nextCode('SITE'), name: `${c.name}, point ${i + 1}`, owner: 'mine', status: 'candidate', lat: p.lat, lon: p.lon, acc: null, method: 'map',
       notes: `Borewell point ${i + 1} of ${a.spots.length}, ${p.score} out of 100:\n${reasons(p, a).map(([s, t]) => `${s} ${t}`).join('\n')}`, createdAt: Date.now(), updatedAt: Date.now() };

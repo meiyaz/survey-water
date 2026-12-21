@@ -11,7 +11,7 @@ import { db, uid } from './db.js';
 import { levelOf } from './clues.js';
 
 const STEPS = [5, 10, 15, 25, 50, 100, 250, 500, 1000, 2500, 5000];
-const KIND = { candidate: '#c084fc', working: '#4ade80', low: '#facc15', seasonal: '#38bdf8', dry: '#f87171', abandoned: '#9ca3af', drilling: '#fb923c', new: '#fbbf24' };
+const NEW = '#d97a10', INK = '#0f1b2d'; // new points to drill; words on the radar
 const DIR = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 const dirWord = deg => DIR[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
@@ -53,22 +53,21 @@ export async function openLocator({ target = null, scan = false } = {}) {
   const items = () => [...found, ...B.getWells().filter(w => w.status !== 'recharge')
     .map(w => ({ id: w.id, label: w.code, lat: w.lat, lon: w.lon, acc: w.acc ?? null, kind: w.status }))];
   let cur = target ? { ...target } : null;
+  const colorOf = k => (k === 'new' ? NEW : (B.STATUS[k] || B.STATUS.working).color);
 
   const pn = panel({ title: scan ? 'Borewell point locator' : 'Find it', onClose: () => end(), body: `<div class="loc">
-      <div class="loc-top"><div class="loc-name" id="lcName">Waiting for GPS…</div><div class="loc-kind" id="lcKind"></div><div class="loc-why" id="lcWhy"></div>
-        <button class="loc-snd" data-a="snd" aria-label="Sound"></button></div>
-      <div class="loc-stage"><canvas id="lcCv" aria-hidden="true"></canvas></div>
-      <div class="loc-read"><div class="loc-dist" id="lcDist">–</div><div class="loc-hint" id="lcHint">&nbsp;</div><div class="loc-gps" id="lcGps">&nbsp;</div></div>
-      <div class="loc-pin" id="lcPin" hidden></div>
+      <div class="loc-card"><div class="loc-stage"><canvas id="lcCv" aria-hidden="true"></canvas><button class="loc-snd" data-a="snd" aria-label="Sound"></button></div>
+        <div class="loc-read"><div class="loc-dist" id="lcDist">–</div><div><div class="loc-hint" id="lcHint">&nbsp;</div><div class="loc-gps" id="lcGps">&nbsp;</div></div></div></div>
       <div class="loc-list" id="lcList"></div>
-      <div class="loc-acts">${scan ? `<button class="btn" data-a="rescan">${icon('target')} Scan again</button>` : ''}<button class="btn water" data-a="pin" hidden>${icon('gps')} Hold still to pin</button></div>
+      <div class="loc-card loc-top"><div class="loc-name" id="lcName">Waiting for GPS…</div><div class="loc-kind" id="lcKind"></div><div class="loc-why" id="lcWhy"></div></div>
+      <div class="loc-pin" id="lcPin" hidden></div>
+      <div class="loc-acts">${scan ? `<button class="btn" data-a="rescan">${icon('target')} Scan again</button>` : ''}<button class="btn primary" data-a="pin" hidden>${icon('gps')} Hold still to pin</button></div>
       ${scan ? '<p class="loc-note">The phone does not sense water: points come from satellite summer green, maps and your bores. Have your surveyor test the best one.</p>' : ''}
     </div>` });
-  pn.el.classList.add('panel-dark');
   const el = pn.body, cv = $('#lcCv', el), g = cv.getContext('2d');
   window.__keepGps = true;
   const release = await keepAwake();
-  const snd = $('[data-a="snd"]', el), sndShow = () => { snd.textContent = soundOn() ? '🔊' : '🔇'; snd.title = soundOn() ? 'Sound on' : 'Sound off'; };
+  const snd = $('[data-a="snd"]', el), sndShow = () => { snd.innerHTML = icon(soundOn() ? 'sound' : 'mute'); snd.title = soundOn() ? 'Sound on' : 'Sound off'; };
   sndShow();
   snd.onclick = () => { localStorage.setItem('lw-sound', soundOn() ? 'off' : 'on'); sndShow(); if (soundOn()) SFX.beep(880); };
 
@@ -163,7 +162,7 @@ export async function openLocator({ target = null, scan = false } = {}) {
     lastList = now;
     const mine = items().filter(x => x.kind !== 'new').map(x => ({ x, d: dist(x) })).sort((a, b) => (a.d ?? 0) - (b.d ?? 0)).slice(0, 8);
     const all = [...found.map(x => ({ x, d: dist(x) })), ...mine];
-    $('#lcList', el).innerHTML = all.map(({ x, d }) => `<button class="loc-chip${cur && x.id === cur.id ? ' on' : ''}${x.kind === 'new' ? ' new' : ''}" data-t="${esc(x.id)}"><span class="dot" style="background:${KIND[x.kind] || '#e5e7eb'}"></span><b>${esc(x.label)}</b>${x.kind === 'new' ? `<small>${x.score}/100</small>` : ''}<small>${d != null ? mFmt(d) : ''}</small></button>`).join('');
+    $('#lcList', el).innerHTML = all.map(({ x, d }) => `<button class="loc-chip${cur && x.id === cur.id ? ' on' : ''}${x.kind === 'new' ? ' new' : ''}" data-t="${esc(x.id)}"><span class="dot" style="background:${colorOf(x.kind)}"></span><b>${esc(x.label)}</b>${x.kind === 'new' ? `<small>${x.score}/100</small>` : ''}<small>${d != null ? mFmt(d) : ''}</small></button>`).join('');
     $$('[data-t]', el).forEach(b => { b.onclick = () => { const it = items().find(x => x.id === b.dataset.t); if (it) { select(it); lastList = 0; list(); } }; });
   }
 
@@ -216,7 +215,7 @@ export async function openLocator({ target = null, scan = false } = {}) {
     const k = R / range;
     g.clearRect(0, 0, S, S);
     const bg = g.createRadialGradient(cx, cy, 0, cx, cy, R);
-    bg.addColorStop(0, arrived ? '#064e3b' : '#0b3550'); bg.addColorStop(1, arrived ? '#022c22' : '#04182a');
+    bg.addColorStop(0, '#ffffff'); bg.addColorStop(1, arrived ? '#c4ecd6' : '#dbe5fd');
     g.fillStyle = bg; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill();
     g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip();
     // where a place falls on the radar: straight ahead is up
@@ -228,21 +227,21 @@ export async function openLocator({ target = null, scan = false } = {}) {
       for (const p of an.P) {
         if (p.s == null || now < p.rev) continue;
         const [x, y] = xy(p.lat, p.lon); if (x < -rr || y < -rr || x > S + rr || y > S + rr) continue;
-        g.globalAlpha = Math.min(1, (now - p.rev) / 500) * 0.5; g.fillStyle = levelOf(Math.max(0, p.s)).color;
+        g.globalAlpha = Math.min(1, (now - p.rev) / 500) * 0.75; g.fillStyle = levelOf(Math.max(0, p.s)).color;
         g.beginPath(); g.arc(x, y, rr, 0, 7); g.fill();
       }
       g.globalAlpha = 1;
       // the field's boundary
-      g.strokeStyle = 'rgba(103,232,249,.75)'; g.lineWidth = 1.5; g.setLineDash([5, 4]);
+      g.strokeStyle = '#1f4fe0'; g.lineWidth = 1.8; g.setLineDash([6, 4]);
       for (const rings of polygonsOf(an.geometry)) for (const ring of rings) { g.beginPath(); ring.forEach((c, i) => { const [x, y] = xy(c[1], c[0]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); }
       g.setLineDash([]);
     }
     // rings and their distances
-    g.strokeStyle = 'rgba(125,211,252,.22)'; g.lineWidth = 1; g.fillStyle = 'rgba(186,230,253,.75)'; g.font = '11px system-ui, sans-serif'; g.textAlign = 'left';
+    g.strokeStyle = 'rgba(31,79,224,.18)'; g.lineWidth = 1; g.fillStyle = '#5b6675'; g.font = '11px system-ui, sans-serif'; g.textAlign = 'left';
     for (let i = 1; i <= 4; i++) { g.beginPath(); g.arc(cx, cy, (R * i) / 4, 0, 7); g.stroke(); if (i < 4) g.fillText(mFmt((range * i) / 4), cx + 4, cy - (R * i) / 4 + 13); }
     g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.moveTo(cx, cy - R); g.lineTo(cx, cy + R); g.stroke();
     const nA = -hr;
-    g.fillStyle = '#fca5a5'; g.font = 'bold 13px system-ui, sans-serif'; g.textAlign = 'center';
+    g.fillStyle = '#c62828'; g.font = 'bold 13px system-ui, sans-serif'; g.textAlign = 'center';
     g.fillText('N', cx + (R - 14) * Math.sin(nA), cy - (R - 14) * Math.cos(nA) + 5);
     // the sweep: faster while scanning
     const spin = scanState === 'busy' ? 2.2 : 1;
@@ -250,25 +249,25 @@ export async function openLocator({ target = null, scan = false } = {}) {
     const a = calm ? -Math.PI / 2 : sweepA;
     if (!calm) {
       if (g.createConicGradient) {
-        const cg = g.createConicGradient(a - 1.3, cx, cy), col = arrived ? '74,222,128' : '34,211,238';
+        const cg = g.createConicGradient(a - 1.3, cx, cy), col = arrived ? '18,128,92' : '31,79,224';
         cg.addColorStop(0, `rgba(${col},0)`); cg.addColorStop(1.3 / (2 * Math.PI), `rgba(${col},${scanState === 'busy' ? 0.45 : 0.3})`); cg.addColorStop(1.3 / (2 * Math.PI) + 0.001, `rgba(${col},0)`);
         g.fillStyle = cg; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, 0, 7); g.fill();
       }
-      g.strokeStyle = arrived ? 'rgba(134,239,172,.8)' : 'rgba(103,232,249,.75)'; g.lineWidth = 1.5;
+      g.strokeStyle = arrived ? 'rgba(18,128,92,.7)' : 'rgba(31,79,224,.6)'; g.lineWidth = 1.5;
       g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + R * Math.cos(a), cy + R * Math.sin(a)); g.stroke();
     }
     if (me) {
-      g.fillStyle = 'rgba(56,189,248,.13)'; g.strokeStyle = 'rgba(56,189,248,.35)';
+      g.fillStyle = 'rgba(31,79,224,.1)'; g.strokeStyle = 'rgba(31,79,224,.3)';
       g.beginPath(); g.arc(cx, cy, Math.min(R, (acc || 0) * k), 0, 7); g.fill(); g.stroke();
       // your sites and bores light up as the sweep passes
       for (const it of items()) {
         if (it.kind === 'new' || (cur && it.id === cur.id)) continue;
         const [x, y] = xy(it.lat, it.lon); if (Math.hypot(x - cx, y - cy) > R - 4) continue;
         const since = (((a - Math.atan2(y - cy, x - cx)) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-        const glow = calm ? 0.8 : Math.max(0.25, 1 - since / (2 * Math.PI * 0.8));
-        g.globalAlpha = glow; g.fillStyle = KIND[it.kind] || '#e5e7eb'; g.shadowColor = g.fillStyle; g.shadowBlur = 10 * glow;
-        g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fill(); g.shadowBlur = 0;
-        g.font = '10px system-ui, sans-serif'; g.textAlign = 'left'; g.fillStyle = 'rgba(226,232,240,.85)'; g.fillText(it.label, x + 7, y + 3.5);
+        const glow = calm ? 0.9 : Math.max(0.5, 1 - since / (2 * Math.PI * 0.8));
+        g.globalAlpha = glow; g.fillStyle = colorOf(it.kind); g.strokeStyle = '#fff'; g.lineWidth = 1.5;
+        g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.stroke();
+        g.font = '10px system-ui, sans-serif'; g.textAlign = 'left'; g.fillStyle = INK; g.fillText(it.label, x + 7, y + 3.5);
         g.globalAlpha = 1;
       }
       // new points pop up with a ping when the beam first finds them
@@ -276,41 +275,41 @@ export async function openLocator({ target = null, scan = false } = {}) {
         if (now < it.rev) continue;
         if (cur && it.id === cur.id) continue;
         const [x, y] = xy(it.lat, it.lon), pop = Math.min(1, (now - it.rev) / 350), r0 = 7 * (pop < 1 ? 1 + 0.6 * Math.sin(pop * Math.PI) : 1);
-        g.fillStyle = '#fbbf24'; g.globalAlpha = 0.85; g.beginPath(); g.arc(x, y, r0, 0, 7); g.fill(); g.globalAlpha = 1;
-        g.fillStyle = '#1f2937'; g.font = 'bold 9px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(it.label.slice(1), x, y + 3);
+        g.fillStyle = NEW; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r0 + 1, 0, 7); g.fill(); g.stroke();
+        g.fillStyle = '#fff'; g.font = 'bold 9px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(it.label.slice(1), x, y + 3);
       }
       // the target
       if (cur && (cur.kind !== 'new' || now >= cur.rev)) {
         const [x0, y0] = xy(cur.lat, cur.lon), dd = Math.hypot(x0 - cx, y0 - cy), out = dd > R - 6, f = out ? (R - 6) / dd : 1;
         const x = cx + (x0 - cx) * f, y = cy + (y0 - cy) * f, pulse = calm ? 0.5 : (Math.sin(t / 260) + 1) / 2;
-        g.setLineDash([6, 6]); g.lineDashOffset = calm ? 0 : -t / 40; g.strokeStyle = 'rgba(251,191,36,.7)'; g.lineWidth = 2;
+        g.setLineDash([6, 6]); g.lineDashOffset = calm ? 0 : -t / 40; g.strokeStyle = 'rgba(217,122,16,.75)'; g.lineWidth = 2;
         g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); g.setLineDash([]);
-        g.strokeStyle = `rgba(251,191,36,${0.35 + 0.5 * pulse})`; g.lineWidth = 2;
+        g.strokeStyle = `rgba(217,122,16,${0.35 + 0.5 * pulse})`; g.lineWidth = 2;
         g.beginPath(); g.arc(x, y, 10 + 7 * pulse, 0, 7); g.stroke();
-        if (cur.acc) { g.fillStyle = 'rgba(251,191,36,.12)'; g.beginPath(); g.arc(x, y, Math.max(3, cur.acc * k), 0, 7); g.fill(); }
-        g.fillStyle = '#fbbf24'; g.shadowColor = '#fbbf24'; g.shadowBlur = 14;
-        g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill(); g.shadowBlur = 0;
-        if (cur.kind === 'new') { g.fillStyle = '#1f2937'; g.font = 'bold 9px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(cur.label.slice(1), x, y + 3); }
-        if (out) { const ang = Math.atan2(y - cy, x - cx); g.save(); g.translate(x, y); g.rotate(ang); g.fillStyle = '#fbbf24'; g.beginPath(); g.moveTo(12, 0); g.lineTo(2, -7); g.lineTo(2, 7); g.fill(); g.restore(); }
+        if (cur.acc) { g.fillStyle = 'rgba(217,122,16,.12)'; g.beginPath(); g.arc(x, y, Math.max(3, cur.acc * k), 0, 7); g.fill(); }
+        g.fillStyle = NEW; g.strokeStyle = '#fff'; g.lineWidth = 2.5;
+        g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); g.stroke();
+        if (cur.kind === 'new') { g.fillStyle = '#fff'; g.font = 'bold 9px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(cur.label.slice(1), x, y + 3); }
+        if (out) { const ang = Math.atan2(y - cy, x - cx); g.save(); g.translate(x, y); g.rotate(ang); g.fillStyle = NEW; g.beginPath(); g.moveTo(12, 0); g.lineTo(2, -7); g.lineTo(2, 7); g.fill(); g.restore(); }
       }
     }
     g.restore();
     // you, in the middle
     const hp = calm ? 0.5 : (Math.sin(t / 400) + 1) / 2;
-    g.fillStyle = `rgba(255,255,255,${0.1 + 0.12 * hp})`; g.beginPath(); g.arc(cx, cy, 14 + 4 * hp, 0, 7); g.fill();
-    g.fillStyle = '#fff'; g.beginPath();
-    if (hasH) { g.moveTo(cx, cy - 11); g.lineTo(cx + 8, cy + 8); g.lineTo(cx, cy + 4); g.lineTo(cx - 8, cy + 8); g.closePath(); } else g.arc(cx, cy, 6, 0, 7);
-    g.fill();
+    g.fillStyle = `rgba(31,79,224,${0.1 + 0.12 * hp})`; g.beginPath(); g.arc(cx, cy, 14 + 4 * hp, 0, 7); g.fill();
+    g.fillStyle = arrived ? '#12805c' : '#1f4fe0'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+    if (hasH) { g.moveTo(cx, cy - 11); g.lineTo(cx + 8, cy + 8); g.lineTo(cx, cy + 4); g.lineTo(cx - 8, cy + 8); g.closePath(); } else g.arc(cx, cy, 7, 0, 7);
+    g.stroke(); g.fill();
     if (arrived && !calm) {
       for (let i = 0; i < 3; i++) {
         const q = (((now - arrivedAt) / 1600 + i / 3) % 1);
-        g.strokeStyle = `rgba(74,222,128,${0.7 * (1 - q)})`; g.lineWidth = 3 * (1 - q) + 1;
+        g.strokeStyle = `rgba(18,128,92,${0.7 * (1 - q)})`; g.lineWidth = 3 * (1 - q) + 1;
         g.beginPath(); g.arc(cx, cy, 16 + q * (R - 16), 0, 7); g.stroke();
       }
     }
     if (pinning) {
-      g.strokeStyle = 'rgba(255,255,255,.18)'; g.lineWidth = 5; g.beginPath(); g.arc(cx, cy, 26, 0, 7); g.stroke();
-      g.strokeStyle = '#fbbf24'; g.lineCap = 'round'; g.beginPath(); g.arc(cx, cy, 26, -Math.PI / 2, -Math.PI / 2 + pinProg * Math.PI * 2); g.stroke(); g.lineCap = 'butt';
+      g.strokeStyle = 'rgba(15,27,45,.12)'; g.lineWidth = 5; g.beginPath(); g.arc(cx, cy, 26, 0, 7); g.stroke();
+      g.strokeStyle = '#12805c'; g.lineCap = 'round'; g.beginPath(); g.arc(cx, cy, 26, -Math.PI / 2, -Math.PI / 2 + pinProg * Math.PI * 2); g.stroke(); g.lineCap = 'butt';
     }
     refresh(false);
   }

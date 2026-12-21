@@ -7,6 +7,7 @@ import { resultPanel, esc, icon, $ } from './ui.js';
 import { areaUnits, measurePolygon, haversine, n0, n2 } from './geo.js';
 import { rainYear, USUAL } from './weather.js';
 import { soilAt } from './sources.js';
+import { within } from './clues.js';
 import { boreAnalysis, placeNow, inUse, getWells } from './bore.js';
 import { fieldHere, pickField, analyse } from './bestspot.js';
 
@@ -60,8 +61,9 @@ function pitSvg(p) {
 }
 
 /** How much rain a field loses in a usual year: {mm, share, mid, lo, hi (litres), text, slow}. */
-export async function rainLost(geometry) {
-  const m = measurePolygon(geometry), [lat, lon] = m.center, [rain, soil] = await Promise.all([rainYear(lat, lon), soilAt(lat, lon).catch(() => null)]);
+/** `wait`: how long the soil map may take; without it a loamy soil is assumed. */
+export async function rainLost(geometry, wait = 25000) {
+  const m = measurePolygon(geometry), [lat, lon] = m.center, [rain, soil] = await Promise.all([rainYear(lat, lon), within(wait, soilAt(lat, lon)).catch(() => null)]);
   const mm = rain?.usual || USUAL.rain.reduce((s, v) => s + v, 0), share = runoffShare(soil), L = f => m.area * mm * f, mid = L((share.lo + share.hi) / 2);
   return { m, lat, lon, rain, soil, mm, share, slow: share.slow, mid, lo: L(share.lo), hi: L(share.hi), text: kL(mid) };
 }

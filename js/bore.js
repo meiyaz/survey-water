@@ -650,6 +650,7 @@ export async function showWell(id, { fly = false } = {}) {
       <button class="btn" data-a="nav">${icon('pin')} Google Maps</button>
       <button class="btn" data-a="edit">${icon('edit')} Edit</button>
     </div>
+    ${w.status === 'recharge' ? '' : `<div class="rp-bar"><button class="btn primary" data-a="full">${icon('doc')} View full report</button><button class="btn soft" data-a="pdf">${icon('download')} PDF</button></div>`}
     ${w.status === 'drilling' ? `<button class="btn water" style="width:100%;margin-top:10px" data-a="dlog">${icon('edit')} Go on with the drilling log (${showDepth(readLog(w.drillLog).depth)})</button>` : ''}
     ${cand ? siteSummaryHtml(w.site) : `<div class="grid3" style="margin-top:10px">
       <div class="stat"><b>${showDepth(w.depthFt)}</b><small>depth</small></div>
@@ -701,6 +702,7 @@ export async function showWell(id, { fly = false } = {}) {
   const b = sheet.body;
   b.querySelector('[data-a="close"]').onclick = () => boreHome();
   b.querySelector('[data-a="guide"]').onclick = () => startGuide(w);
+  if (w.status !== 'recharge') import('./fullreport.js').then(m => m.bindReport(b, { lat: w.lat, lon: w.lon, title: w.name ? `${w.code} · ${w.name}` : w.code, firstId: w.id }));
   b.querySelector('[data-a="nav"]').onclick = () => window.open(`https://www.google.com/maps/dir/?api=1&destination=${w.lat.toFixed(7)},${w.lon.toFixed(7)}`, '_blank');
   b.querySelector('[data-a="edit"]').onclick = () => openForm({ ...w });
   b.querySelector('[data-a="copy"]').onclick = e => { e.preventDefault(); copyText(fmtLatLon(w.lat, w.lon, 7)); };
