@@ -30,7 +30,7 @@ const tools = () => [
     ['chart', 'Compare sites', 'Your sites and bores side by side', compareHere],
     ['site', 'Best spot in my land', 'Marks the 3 best places to drill in a field', analyseHere],
     ['target', 'Check one site', 'Rates a single point for a new bore', checkSite],
-    ['nav', 'Water flow map', 'Which way underground water moves', flowFrom],
+    ['nav', 'Water flow map', 'Which underground stream feeds each bore', flowFrom],
   ]],
   ['Land and rain', [
     ['gps', 'Walk my land', 'Measures its area as you walk round it', startWalk],

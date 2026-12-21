@@ -7,7 +7,7 @@ import { siteContext, prospectFromLandform } from './sources.js';
 import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg, fmtDepth as gwDepth, trendText } from './groundwater.js';
 import { db, uid, getSettings } from './db.js';
 import { analyse as analysePumpTest, openPumpTest } from './pumptest.js';
-import { openFlowMap } from './flowmap.js';
+import { openFlowMap, flowTapped } from './flowmap.js';
 import { openPumpCalc, quickAnalysis, analysisFor, summaryHtml as pumpSummaryHtml, inchToLph, hpFor } from './pumpcalc.js';
 import { openDrillLog, readLog, stripSvg } from './drilllog.js';
 import { openDrillCost } from './drillcost.js';
@@ -70,7 +70,7 @@ function renderMarkers() {
     });
     m.on('click', e => {
       if (isMeasuring() || !$('#crosshair').hidden) { map.fire('click', { latlng: e.latlng }); return; }
-      L.DomEvent.stopPropagation(e); showWell(w.id);
+      L.DomEvent.stopPropagation(e); if (!flowTapped(w.id)) showWell(w.id);
     });
     m.addTo(group);
   }
