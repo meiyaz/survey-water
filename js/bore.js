@@ -36,7 +36,7 @@ const OWNERS = { mine: 'Mine', neighbour: 'Neighbour', public: 'Public / Govt' }
 const YIELD_UNITS = { inch: 'inch', lph: 'L/hr', lpm: 'L/min', gph: 'gal/hr' };
 
 let wells = [];
-let group, candMarker, guideLayer;
+let group, candMarker;
 let selectedId = null;
 let filter = 'all';
 let settings;
@@ -331,9 +331,21 @@ export async function nearbyRecords(lat, lon, firstId) {
       pumpLow: an?.ok ? an.maxLvl * FT : calc ? calc.sim.lowest * FT : null, testDate: an?.ok ? tests[tests.length - 1].date : null,
       mainD: an?.ok ? (an.main ? an.main.ft * FT : null) : calc?.main?.add != null ? calc.main.ft * FT : null, calcHp: calc ? w.motorHp : null,
       strikes: strikesOf(w).map(x => ({ d: x.ft * FT, q: x.q ?? null })), dry: w.status === 'dry', color: (STATUS[w.status] || STATUS.working).color,
-      lph: w.status === 'dry' ? 0 : yieldLphOf(w), lat: w.lat, lon: w.lon,
+      lph: w.status === 'dry' ? 0 : yieldLphOf(w), lat: w.lat, lon: w.lon, tds: w.tds ?? null, taste: w.taste || null, status: w.status,
     };
   }));
+}
+/**
+ * nearbyRecords, plus your bores within 1 km that have no drilled depth entered but say something else: where water
+ * came in, the yield, dry, or how salty (TDS, taste). For the water report and Compare; those have depth: null.
+ */
+export async function ownFacts(lat, lon, firstId) {
+  const recs = await nearbyRecords(lat, lon, firstId), have = new Set(recs.map(r => r.id));
+  const extra = wells.filter(w => !have.has(w.id) && !['candidate', 'recharge', 'drilling'].includes(w.status))
+    .map(w => ({ w, d: haversine([lat, lon], [w.lat, w.lon]) })).filter(x => x.d <= 1000 || x.w.id === firstId)
+    .map(({ w, d }) => ({ id: w.id, code: w.code, name: w.name, dist: d, depth: null, strikes: strikesOf(w).map(x => ({ d: x.ft * FT, q: x.q ?? null })),
+      dry: w.status === 'dry', lph: w.status === 'dry' ? 0 : yieldLphOf(w), lat: w.lat, lon: w.lon, tds: w.tds ?? null, taste: w.taste || null, status: w.status }));
+  return [...recs, ...extra].sort((a, b) => (a.id === firstId ? -1 : b.id === firstId ? 1 : a.dist - b.dist));
 }
 const profileOpts = async (lat, lon, firstId, title) => ({
   title, bores: await nearbyRecords(lat, lon, firstId), onRecord: id => showWell(id, { fly: true }), onAdd: addWell,
@@ -441,8 +453,8 @@ export async function flowFrom() {
  * they share. Its Compare button sets it beside your sites and bores within 1 km.
  */
 export async function reportAt(lat, lon, title = 'Water report', firstId = null) {
-  const [profile, crack] = await Promise.all([profileOpts(lat, lon, firstId, title), crackAt(lat, lon).catch(() => null)]);
-  openReport(lat, lon, { title, own: profile.bores, crack, profile, onCompare: pn => compareNear(lat, lon, firstId, () => pn.close()) });
+  const [profile, crack, own] = await Promise.all([profileOpts(lat, lon, firstId, title), crackAt(lat, lon).catch(() => null), ownFacts(lat, lon, firstId)]);
+  openReport(lat, lon, { title, own, crack, profile, onCompare: pn => compareNear(lat, lon, firstId, () => pn.close()) });
 }
 export async function reportHere() { const at = await placeNow(SPOT); reportAt(at.lat, at.lon, `Water report · ${at.w ? at.label : at.how === 'gps' ? 'here' : 'this spot'}`, at.w?.id); }
 
@@ -453,7 +465,7 @@ const sitesNear = (lat, lon, r = 1000) => wells.filter(w => w.status !== 'rechar
 /** Compares points [{lat, lon, label, id}]: each gets its own report, your bores near it, and the map score. */
 export async function compareSites(points, title = 'Compare sites') {
   const list = await Promise.all(points.map(async p => ({
-    ...p, own: await nearbyRecords(p.lat, p.lon, p.id), crack: await crackAt(p.lat, p.lon).catch(() => null),
+    ...p, own: await ownFacts(p.lat, p.lon, p.id), crack: await crackAt(p.lat, p.lon).catch(() => null),
     clue: within(15000, clueTile(...tileOf(p.lat, p.lon))).then(t => t.at(p.lat, p.lon)).catch(() => null),
   })));
   openSitesCompare(list, { title, onOpen: s => reportAt(s.lat, s.lon, `Water report · ${s.label}`, s.id) });
@@ -784,51 +796,8 @@ function viewPhoto(src, pid, wellId) {
   };
 }
 
-/* ---------- Guide to a borewell ---------- */
-let guideStop = null;
-function stopGuide() { guideStop?.(); guideStop = null; }
-
-async function startGuide(w) {
-  stopGuide();
-  window.__keepGps = true;
-  const release = await keepAwake();
-  guideLayer = L.layerGroup().addTo(map);
-  const target = [w.lat, w.lon];
-  let heading = null, lastFix = null, arrived = false, fitted = false;
-  const body = sheet.show(`<div class="sh-head"><h2>Finding ${esc(w.code)}<span class="sub" id="gdSub">Waiting for GPS…</span></h2>
-      <button class="sh-close" data-a="stop" aria-label="Stop">${icon('close')}</button></div>
-    <div class="guide"><svg class="arrow" id="gdArrow" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="#e0f0fa"/><path d="M50 10 L72 70 L50 58 L28 70 Z" fill="#0369a1"/></svg>
-      <div class="dist" id="gdDist">–</div><div class="muted" id="gdDir">&nbsp;</div></div>
-    <p class="note" id="gdNote">Hold the phone flat. The arrow uses the compass; if it seems off, wave the phone in a figure-8 to calibrate.</p>
-    <button class="btn" style="width:100%" data-a="stop">Stop</button>`, 'half');
-  const update = () => {
-    if (!lastFix) return;
-    const me = [lastFix.lat, lastFix.lon];
-    const d = haversine(me, target), br = bearing(me, target);
-    const h = heading ?? (lastFix.speed > 0.8 && lastFix.heading != null ? lastFix.heading : null);
-    $('#gdArrow', body).style.transform = `rotate(${h != null ? br - h : br}deg)`;
-    $('#gdDist', body).textContent = fmtDist(d);
-    $('#gdDir', body).textContent = `${Math.round(br)}° ${compass(br)}${h == null ? ' · arrow shows direction from North (no compass)' : ''}`;
-    $('#gdSub', body).textContent = `Your GPS ±${Math.round(lastFix.acc)} m · point ${accText(w)}`;
-    const near = d <= Math.max(3, lastFix.acc * 0.8 + (w.acc || 0));
-    if (near && !arrived) { arrived = true; vibrate([60, 60, 60]); $('#gdNote', body).innerHTML = '<b>You are at the spot</b> (within GPS accuracy). Look around within a couple of metres.'; }
-    if (!near && d > 8) arrived = false;
-    guideLayer.clearLayers();
-    L.polyline([me, target], { color: '#0369a1', weight: 3, dashArray: '6 6', interactive: false }).addTo(guideLayer);
-    if (!fitted) { fitted = true; fitBounds(L.latLngBounds([me, target]), 19); }
-  };
-  const stopWatch = watch(f => { lastFix = f; update(); }, e => toast(geoErrorText(e), 4500));
-  const stopCompass = await startCompass(h => { heading = h; update(); });
-  const bl = backLayer(() => end(true));
-  function end(fromBack) {
-    stopWatch(); stopCompass(); release(); window.__keepGps = false;
-    if (guideLayer) { map.removeLayer(guideLayer); guideLayer = null; }
-    guideStop = null;
-    if (!fromBack) bl.close();
-  }
-  guideStop = () => end(false);
-  body.querySelectorAll('[data-a="stop"]').forEach(x => x.onclick = () => { end(false); showWell(w.id); });
-}
+/* ---------- Guide to a borewell: the point locator (locator.js) ---------- */
+const startGuide = w => import('./locator.js').then(m => m.openLocator({ target: { id: w.id, label: w.code, lat: w.lat, lon: w.lon, acc: w.acc ?? null, kind: w.status } }));
 
 /* ---------- New site check ---------- */
 export async function checkSite() {

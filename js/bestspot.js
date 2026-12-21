@@ -94,8 +94,10 @@ export async function analyse(geometry) {
     const near = bores.map(b => ({ w: b.w, d: Math.hypot(b.xy[0] - p.x, b.xy[1] - p.y) })).sort((a, b) => a.d - b.d);
     p.dry = near.find(b => b.w.status === 'dry' && b.d < 100) || null;
     p.bore = near.find(b => b.w.status !== 'dry') || null;
+    // A salty bore of yours close by: the water zone under it may reach here
+    p.salty = near.find(b => b.d < 100 && (b.w.tds > 1000 || b.w.taste === 'Salty')) || null;
     p.s = (p.score ?? 0) - (p.stream != null && p.stream < WET ? 30 : 0) - (p.tank != null ? (p.tank < WET ? 40 : -4 * Math.exp(-p.tank / 400)) : 0)
-      - (p.bore ? 22 * Math.max(0, 1 - p.bore.d / (spacing * 2.5)) : 0) - (p.dry ? 14 * (1 - p.dry.d / 100) : 0);
+      - (p.bore ? 22 * Math.max(0, 1 - p.bore.d / (spacing * 2.5)) : 0) - (p.dry ? 14 * (1 - p.dry.d / 100) : 0) - (p.salty ? 10 * (1 - p.salty.d / 100) : 0);
   }
   const sorted = [...P].sort((a, b) => b.s - a.s || b.edge - a.edge), hi = sorted[0].s, lo = sorted[sorted.length - 1].s;
   // Three spots, kept apart so they are real alternatives; give way on the distance in a small field
@@ -127,5 +129,6 @@ export function reasons(p, a) {
   if (p.bore && p.bore.d < a.spacing * 2.5) r.push(['–', `${fmtDist(p.bore.d)} from ${p.bore.w.code}: the two bores may share the same water`]);
   else if (p.bore && p.bore.d < 600) r.push(['+', `${fmtDist(p.bore.d)} from ${p.bore.w.code}: a good gap, so the two are less likely to pull from the same water`]);
   if (p.dry) r.push(['–', `Dry bore ${p.dry.w.code} is ${fmtDist(p.dry.d)} away`]);
+  if (p.salty) r.push(['–', `Salty bore ${p.salty.w.code} is ${fmtDist(p.salty.d)} away`]);
   return r;
 }

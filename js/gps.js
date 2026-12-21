@@ -120,10 +120,9 @@ export async function startCompass(cb) {
   let handler;
   try {
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      const r = await DeviceOrientationEvent.requestPermission();
-      if (r !== 'granted') return () => {};
+      await DeviceOrientationEvent.requestPermission(); // some browsers answer "denied" yet still send headings: listen anyway
     }
-  } catch { return () => {}; }
+  } catch { /* listen anyway */ }
   const absolute = 'ondeviceorientationabsolute' in window;
   handler = e => {
     let h = null;
