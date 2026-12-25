@@ -9,6 +9,7 @@ import { rockAt, villageAt, inTN } from './sources.js';
 import { estimateAt, monthlyTypical, monthName, isHardRock } from './groundwater.js';
 import { pointFacts, boreAnalysis, getWells, STATUS } from './bore.js';
 import { keyNumbers, gaveWater, advice, groundSvg, factHtml, saltName, inches, lphTxt, span, ft } from './report.js';
+import { crackDepths } from './cracks.js';
 import { rainLost } from './harvest.js';
 import { costAt, getCostRates } from './drillcost.js';
 import { cropRows, rank, ac } from './cropplan.js';
@@ -18,7 +19,7 @@ import { translate } from './i18n.js';
 import { Pdf, loadImage, PW, PH, INK, MUTED, LINE, TILE, BLUE, WATER, DRILL } from './pdf.js';
 import { qr } from './qr.js';
 
-const FT = 0.3048, MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const SOFT = /alluv|sand|gravel|clay|pebble/i, FT = 0.3048, MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const SAY = ['Weak chance of a good bore', 'Lower chance than usual', 'About the usual chance', 'Better chance than usual', 'Among the best chances'];
 const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'], dir = d => DIRS[Math.round((((d % 360) + 360) % 360) / 45) % 8];
 const mapsUrl = (la, lo) => `https://www.google.com/maps/search/?api=1&query=${la.toFixed(6)},${lo.toFixed(6)}`;
@@ -51,10 +52,11 @@ export async function gather(d) {
     soft(cropRows(at), 30000), soft(flowMap(lat, lon, d.title), 30000), geometry ? soft(rainLost(geometry, 4000), 20000) : null, d.village || (inTN(lat, lon) ? soft(villageAt(lat, lon), 6000) : null), soft(rockAt(lat, lon)),
   ]);
   const p = land ? a.best : t ? { ...t.at(lat, lon), lat, lon } : { lat, lon }, { rep, own } = facts, m = geometry ? measurePolygon(geometry) : null;
+  const cracks = SOFT.test(rep?.rock || '') ? null : await soft(crackDepths(lat, lon, own, rep?.here?.depth ? Math.round(rep.here.depth / FT) : null));
   // With no drilled bore near, no depth is known: then nothing that rests on a depth is shown
   const known = !!(rep?.here?.depth || rep?.drill || rep?.sources.length), depthFt = !known ? null : Math.round((rep?.here?.depth ? rep.here.depth / FT : rep?.drill ? rep.drill / FT : bore?.p.depthFt || 600) / 10) * 10;
   return {
-    ...d, facts, lat, lon, land, a, geometry, m, p, w, drilled, rep, own, t, bore: known || drilled ? bore : null, depthFt, flow, rain, village,
+    ...d, facts, lat, lon, land, a, geometry, m, p, w, drilled, rep, own, t, bore: known || drilled ? bore : null, depthFt, flow, rain, village, cracks,
     gw: gw?.rock || !rk ? gw : { ...gw, rockMap: `${rk.name}; ${rk.lith}` }, crops: (known || drilled) && crops?.rows.length ? crops : null, conf: trust(rep, own),
     cost: drilled || !known ? null : costAt(depthFt, rates, { hp: bore?.p.hp, casingFt: rep?.casing ? rep.casing / FT : undefined }),
     label: land && a.spots.length > 1 ? 'point 1' : 'the marked point', lines: (land ? a.lines : t?.lines) || [], date: today(), no: `LW-${new Date().toISOString().slice(2, 16).replace(/\D/g, '')}`,
@@ -100,6 +102,10 @@ export function sections(x) {
     rep?.dry && ['Dry or nearly dry', `${rep.dry.k} of ${rep.dry.n} bores`],
     x.facts.crack && ['Your shared crack', both(x.facts.crack.d)],
   ], 'Government test bores and your records');
+  if (x.cracks) add('layers', 'blue', 'Cracks by depth', [
+    ...x.cracks.bands.map(b => [`${b.lo}–${b.hi} ft`, `${Math.round(b.p * 100)}%`, `${b.k} of ${b.n} bores met water`, b.p]),
+    ...x.cracks.deeper.slice(0, 1).map(q => [`Below ${q.ft} ft`, `${q.k} of ${q.n}`, 'deeper bores found water', q.k / q.n]),
+  ], `Bores within ${x.cracks.km} km with water depths on record, mixed with the usual share in Indian hard rock`);
   const lay = gw?.picks ? gw.deep || gw : null;
   add('chart', 'blue', 'Water level', lay || h?.swl ? [
     h?.swl && ['In your bore', both(h.swl), 'your record'], ...(lay ? [
@@ -184,7 +190,7 @@ export function bindReport(root, d) {
 }
 
 // Which part of the report each section belongs to
-const PARTS = [['Ground', ['Depth and yield', 'Geology']], ['Water', ['Water level', 'Salt and drinking', 'Rain']], ['Use and cost', ['Motor and water', 'Crops it can water', 'Cost']], ['Land', ['Drill point', 'Bore', 'Land', 'Summer green']], ['Proof', ['How the map score was made', 'Why this confidence']]];
+const PARTS = [['Ground', ['Depth and yield', 'Cracks by depth', 'Geology']], ['Water', ['Water level', 'Salt and drinking', 'Rain']], ['Use and cost', ['Motor and water', 'Crops it can water', 'Cost']], ['Land', ['Drill point', 'Bore', 'Land', 'Summer green']], ['Proof', ['How the map score was made', 'Why this confidence']]];
 const barRow = ([k, v, n, f], tint) => `<div class="rp-b"><div class="rp-bt"><span class="s">${k}${n ? `<small class="s">${esc(n)}</small>` : ''}</span><b>${esc(v)}</b></div>${f != null ? `<div class="rp-bl ${tint}"><i style="width:${Math.max(2, Math.min(100, f * 100)).toFixed(0)}%"></i></div>` : ''}</div>`;
 const tiles = rows => { let left = 1; return rows.map((r, i) => { // a tile that would stand alone in its row takes the whole row
   const long = q => !q || String(q[1]).length > 17, wide = long(r) || (left && long(rows[i + 1])); left = wide || !left ? 1 : 0; return tile(r, wide); }).join(''); };
@@ -406,8 +412,8 @@ async function below(pdf, x, head, title) {
 
 /* Page 3 on: every section as a card, in two columns */
 function details(pdf, x, head, title) {
-  const GAP = 14, cw = (W - GAP) / 2, P = 11; let col = 0, top = 0, y = 0;
-  const start = first => { head(); top = first ? pdf.text('Everything the app read or worked out here, with its source.', L, title('Full details', TOP) - 2, { size: 8.6, color: MUTED }) + 9 : TOP; y = top; col = 0; };
+  const GAP = 14, cw = (W - GAP) / 2, P = 11; let col = 0, top = 0, y = 0, gap = 0;
+  const start = first => { head(); top = first ? pdf.text('Everything the app read or worked out here, with its source.', L, title('Full details', TOP) - 2, { size: 8.6, color: MUTED }) + 9 : TOP; y = top; col = gap = 0; };
   const inner = (s, cx, y0, dry) => {
     const ix = cx + P, iw = cw - P * 2, [bg, fg] = TINT[s.tint]; let v = y0 + P;
     if (!dry) { pdf.rect(ix, v, 19, 19, { fill: bg, r: 5.5 }); const im = glyphs.get(s.title); if (im) pdf.c.drawImage(im, ix + 4, v + 4, 11, 11); }
@@ -425,7 +431,10 @@ function details(pdf, x, head, title) {
   const fits = () => { half = left <= (END - top) * 1.8 ? left / 2 : Infinity; }; // the last page: two columns of about the same length
   fits();
   for (const { s, h } of list) {
-    if (y > top && (y + h - 9 > END || (!col && y - top + h / 2 > half))) { if (col) { start(false); fits(); } else { col = 1; y = top; } }
+    if (col && y + h - 9 > END && gap && gap + h - 9 <= END) { // the first column still has room for it
+      pdf.rect(L, gap, cw, h - 9, { fill: '#fff', stroke: LINE, r: 9 }); inner(s, L, gap); gap += h; left -= h; continue;
+    }
+    if (y > top && (y + h - 9 > END || (!col && y - top + h / 2 > half))) { if (col) { start(false); fits(); } else { col = 1; gap = y; y = top; } }
     const cx = L + col * (cw + GAP); pdf.rect(cx, y, cw, h - 9, { fill: '#fff', stroke: LINE, r: 9 }); inner(s, cx, y); y += h; left -= h;
   }
 }

@@ -8,6 +8,7 @@ import { estimateAt, estimateSnapshot, summaryHtml as gwSummaryHtml, profileSvg,
 import { db, uid, getSettings } from './db.js';
 import { analyse as analysePumpTest, openPumpTest } from './pumptest.js';
 import { openFlowMap, flowTapped } from './flowmap.js';
+import { openCracks } from './cracks.js';
 import { openPumpCalc, quickAnalysis, analysisFor, summaryHtml as pumpSummaryHtml, inchToLph, hpFor } from './pumpcalc.js';
 import { openDrillLog, readLog, stripSvg } from './drilllog.js';
 import { openDrillCost } from './drillcost.js';
@@ -450,6 +451,7 @@ export async function flowFrom() {
   const at = await placeNow(SPOT);
   openFlowMap(at.lat, at.lon, { title: at.w ? at.label : at.how === 'gps' ? 'Where you are' : 'This spot', onClose: () => (at.w ? showWell(at.w.id) : boreHome()) });
 }
+export async function cracksFrom() { const at = await placeNow(SPOT); openCracks(at.lat, at.lon, { title: at.w ? at.label : at.how === 'gps' ? 'Where you are' : 'This spot', firstId: at.w?.id }); }
 /** The same tools for a point already chosen (the land screen). */
 /**
  * The bore guide for a point: where water comes in and where it stands, with your bores nearby and the crack
@@ -671,7 +673,7 @@ export async function showWell(id, { fly = false } = {}) {
       <div class="row"><button class="btn" data-a="cost">${icon('chart')} Drilling cost</button><button class="btn" data-a="dlog">${icon('edit')} Start drilling log</button></div>`
     : w.drillLog?.end ? `<div class="section-title">Drilling log</div><div class="gw-profile">${stripSvg(w.drillLog)}</div><button class="btn" style="width:100%" data-a="dlog">${icon('list')} Open the drilling log</button>` : ''}
     <div class="section-title">${cand ? 'Water flow & pump' : 'Underground water flow'}</div>
-    <div class="row"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button>${cand ? `<button class="btn" data-a="pcalc">${icon('chart')} Pump analysis</button>` : ''}</div>
+    <div class="row"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button><button class="btn" data-a="cracks">${icon('layers')} Cracks</button>${cand ? `<button class="btn" data-a="pcalc">${icon('chart')} Pump analysis</button>` : ''}</div>
     ${!cand && boreGroup(w).length >= 2 ? `<button class="btn" style="width:100%;margin-top:8px" data-a="cmp">${icon('chart')} Compare with ${boreGroup(w).length - 1} bore${boreGroup(w).length > 2 ? 's' : ''} nearby</button>` : ''}
     <div class="section-title">Photos</div>
     <div class="photos">${photos.map(p => `<img data-ph="${p.id}" alt="Photo" src="${URL.createObjectURL(p.blob)}">`).join('')}<label class="add">${icon('camera')}<input type="file" accept="image/*" capture="environment" hidden data-a="photo"></label></div>
@@ -710,6 +712,7 @@ export async function showWell(id, { fly = false } = {}) {
   b.querySelector('[data-a="recheck"]')?.addEventListener('click', () => runSiteCheck(w.lat, w.lon, { acc: w.acc, existing: w }));
   b.querySelector('[data-a="report"]').onclick = () => reportAt(w.lat, w.lon, `Bore guide · ${w.code}`, w.id);
   b.querySelector('[data-a="flow"]').onclick = () => openFlowMap(w.lat, w.lon, { title: `${w.code}${w.name ? ` · ${w.name}` : ''}`, onClose: () => showWell(w.id) });
+  b.querySelector('[data-a="cracks"]').onclick = () => openCracks(w.lat, w.lon, { title: `${w.code}${w.name ? ` · ${w.name}` : ''}`, firstId: w.id });
   b.querySelector('[data-a="cmp"]')?.addEventListener('click', () => openCompare(boreGroup(w), { back: () => showWell(w.id) }));
   b.querySelectorAll('[data-a="dlog"]').forEach(x => { x.onclick = () => openDrillLog(w); });
   b.querySelector('[data-a="cost"]')?.addEventListener('click', () => { const d = typicalDepth(w.lat, w.lon); openDrillCost({ depthFt: d || 600, title: w.code, note: d ? `Depth starts from your recorded bores nearby (${Math.round(d)} ft).` : '' }); });
@@ -913,7 +916,7 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
     <div class="section-title">Water depth here</div>
     ${gw ? `${gwSummaryHtml(gw)}<div class="gw-profile">${profileSvg(gw, bores)}</div>`
     : '<p class="hint">No government water-level well with recent readings within 15 km.</p>'}
-    <div class="row" style="margin-top:8px"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button><button class="btn" data-a="pcalc">${icon('chart')} Pump analysis</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn" data-a="flow">${icon('nav')} Water flow map</button><button class="btn" data-a="cracks">${icon('layers')} Cracks</button><button class="btn" data-a="pcalc">${icon('chart')} Pump analysis</button></div>
     <dl class="kv card">
       <dt>Landform</dt><dd>${esc(r.prospect?.chain || (ctx.errors.includes('geomorph') ? 'unavailable' : 'not mapped'))}</dd>
       <dt>Prospect (landform)</dt><dd>${esc(r.prospect?.level || '–')}</dd>
@@ -934,6 +937,7 @@ export async function runSiteCheck(lat, lon, { acc, pos, existing, onBack } = {}
   b.querySelector('[data-a="gwp"]').onclick = () => enableOverlay('gwp', true);
   b.querySelector('[data-a="report"]').onclick = () => reportAt(lat, lon, 'Bore guide · this site', existing?.id);
   b.querySelector('[data-a="exact"]')?.addEventListener('click', async () => { cleanup(); const p = await captureGps('Check this spot'); if (p) runSiteCheck(p.lat, p.lon, { acc: p.acc, pos: p }); else boreHome(); });
+  b.querySelector('[data-a="cracks"]').onclick = () => openCracks(lat, lon, { title: 'This site', firstId: existing?.id });
   b.querySelector('[data-a="flow"]').onclick = () => { cleanup(); openFlowMap(lat, lon, { title: 'This site', onClose: () => runSiteCheck(lat, lon, { acc, pos, existing, onBack }) }); };
   b.querySelector('[data-a="pcalc"]').onclick = () => openPump(existing || { site }, lat, lon);
   b.querySelector('[data-a="save"]').onclick = async () => {

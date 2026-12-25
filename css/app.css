@@ -753,3 +753,18 @@ details.more > summary { cursor: pointer; font-weight: 600; color: var(--primary
 }
 @keyframes bar-in { from { width: 0; } }
 @keyframes hang-in { from { transform: scaleY(0); } }
+
+/* Cracks underground */
+.ck-t { margin: 8px 0; color: var(--muted); font-size: 14.5px; }
+.ck-top .facts4.card { margin: 0 0 12px; }
+.ck-d svg { width: 100%; height: auto; display: block; border-radius: 10px; }
+.ck-k { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; } .ck-k i { width: 20px; height: 4px; border-radius: 2px; background: #d97a10; }
+.ck-top .rp-bt b { white-space: normal; text-align: right; }
+.facts4.card .fact small { overflow-wrap: anywhere; }
+.ck-h { margin: 16px 0 2px; font-size: 15px; }
+.ck-map { height: 270px; margin: 8px 0 10px; border-radius: 12px; overflow: hidden; isolation: isolate; background: #8794a3; }
+.ck-n { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #e11d8f; color: #fff; font-size: 13px; font-weight: 800; } .ck-n.dk { background: #111827; }
+.ck-n.on-map { position: absolute; transform: translate(-50%, -50%); border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.6); }
+.ck-l { margin: 6px 0; } .ck-l li > .grow > .s { white-space: normal; overflow-wrap: anywhere; } .ck-l li.on { background: var(--water-soft); }
+@media (prefers-reduced-motion: no-preference) { .ck-b { animation: bar-grow .6s calc(var(--i) * 60ms + .15s) cubic-bezier(.2,.8,.2,1) backwards; transform-origin: 44px 0; } }
+@keyframes bar-grow { from { transform: scaleX(0); } }
