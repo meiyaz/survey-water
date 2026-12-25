@@ -5,7 +5,7 @@
 import { fmtDist } from './geo.js';
 import { LINEAMENT, statesFor } from './states.js';
 
-const tens = d => (d < 995 ? `${Math.max(10, Math.round(d / 10) * 10)} m` : fmtDist(d));
+export const tens = d => (d < 995 ? `${Math.max(10, Math.round(d / 10) * 10)} m` : fmtDist(d));
 const NAMES = ['N–S', 'NNE–SSW', 'NE–SW', 'ENE–WSW', 'E–W', 'WNW–ESE', 'NW–SE', 'NNW–SSE'];
 /** A line's direction in words, from its bearing (0–180°). */
 export const runs = deg => NAMES[Math.round(deg / 22.5) % 8];

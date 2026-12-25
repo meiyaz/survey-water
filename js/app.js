@@ -10,7 +10,7 @@ import { startTamil } from './i18n.js';
 import { getSettings, saveSettings } from './db.js';
 import { parseCoords } from './geo.js';
 
-const VERSION = '1.19.0';
+const VERSION = '1.20.0';
 
 /** Light up a tab: 'map', 'places' or 'tools'. */
 export function setTab(t) { $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === t)); }

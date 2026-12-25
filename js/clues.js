@@ -266,7 +266,7 @@ function build(x, y, b, { green, lines, forms, ter }) {
 }
 
 /** Where two crack lines of different direction meet (or nearly meet): [[x, y]] in metres. Dykes count too. */
-function crossings(segs) {
+export function crossings(segs) {
   const out = [], ang = s => Math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]);
   for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
     const s = segs[i], t = segs[j];

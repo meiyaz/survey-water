@@ -6,7 +6,7 @@ import { sheet, esc, icon, $$ } from './ui.js';
 import { map } from './map.js';
 import { getWells, showWell, placesHome, strikesOf, showYield } from './bore.js';
 import { haversine, makeLocal } from './geo.js';
-import { demSampler } from './flowmap.js';
+import { demSampler, saltApart } from './flowmap.js';
 
 const FT = 0.3048, NEAR = 300;
 const drilled = w => w.depthFt && !['candidate', 'recharge', 'drilling'].includes(w.status);
@@ -52,7 +52,7 @@ function plane(pts) {
  */
 export async function crackAt(lat, lon) {
   const g = getWells().filter(w => drilled(w) && mainStrike(w) && haversine([lat, lon], [w.lat, w.lon]) <= NEAR);
-  if (g.length < 3) return null;
+  if (g.length < 3 || g.some(a => g.some(b => saltApart(a, b)))) return null; // sweet beside salty: not one crack
   const loc = makeLocal(lat, lon);
   let el = null;
   try { const d = 0.004; el = await demSampler(lat - d, lon - d, lat + d, lon + d, 14); } catch { /* level ground */ }

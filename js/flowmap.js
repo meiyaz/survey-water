@@ -154,11 +154,15 @@ function nearestOn(p, line) {
   }
   return best;
 }
+/** Do two bores' records differ in salt too much for them to draw the same water? */
+export function saltApart(a, b) {
+  const s = a.tds, t = b.tds, taste = [a.taste, b.taste];
+  return s > 0 && t > 0 ? Math.max(s, t) >= 1.8 * Math.min(s, t) && Math.abs(s - t) >= 400 : taste.includes('Salty') && taste.includes('Sweet');
+}
 /** Why two bores cannot be on one stream, from their own records: 'salt', 'depth' or null. */
 function differ(a, b) {
   if (!a.w || !b.w) return null;
-  const s = a.w.tds, t = b.w.tds, taste = [a.w.taste, b.w.taste];
-  if (s > 0 && t > 0) { if (Math.max(s, t) >= 1.8 * Math.min(s, t) && Math.abs(s - t) >= 400) return 'salt'; } else if (taste.includes('Salty') && taste.includes('Sweet')) return 'salt';
+  if (saltApart(a.w, b.w)) return 'salt';
   const A = strikesOf(a.w), B = strikesOf(b.w);
   if (!A.length || !B.length) return null;
   // One crack would have to be steeper than 70° to join them

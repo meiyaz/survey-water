@@ -10,6 +10,7 @@ import { estimateAt, summaryHtml as levelsHtml, profileSvg, fmtDepth } from './g
 import { openCompare } from './compare.js';
 import { strikesOf, showYield } from './bore.js';
 import { getWells, reload, nextCode, showWell, runSiteCheck, nearbyRecords, boreAnalysis, reportAt, compareSites, flowAt, pumpAt, pointFacts, STATUS } from './bore.js';
+import { openCracks } from './cracks.js';
 import { rainLost, openHarvest } from './harvest.js';
 import { lphToInch } from './pumpcalc.js';
 import { keyNumbers, gaveWater, advice, groundSvg, factHtml } from './report.js';
@@ -159,13 +160,14 @@ function fill(c, b, alive) {
 /** The slower parts, each in its own place so one slow server does not hold up the rest. */
 async function more(c, b, alive) {
   const { a } = c.res, at = a.best, box = $('#plMore', b);
-  box.innerHTML = `<div class="section-title">What a geologist would look at</div><div id="plGeo"><p class="small muted">Reading the rock…</p></div>
+  box.innerHTML = `<div class="section-title">What a geologist would look at</div><div id="plGeo"><p class="small muted">Reading the rock…</p></div><button class="btn" style="width:100%" data-a="cracks">${icon('layers')} Cracks underground</button>
     <div class="section-title">How deep the water is</div><div id="plDeep"><p class="small muted">Reading government wells nearby…</p></div>
     <div class="section-title">A bore here: depth, cost and water</div><div id="plBore"><p class="small muted">Working it out…</p></div>
     <div class="section-title">Rain water this land loses</div><div id="plRain"><p class="small muted">Reading 10 years of rain…</p></div>
     <div class="section-title">Borewells around</div><div id="plNear"></div>`;
   const put = (id, html) => { const el = alive() && $(id, b); if (el) el.innerHTML = html; return el; };
   const r = c.res;
+  $('[data-a="cracks"]', box).onclick = () => openCracks(at.lat, at.lon, { title: a.spots.length > 1 ? `${c.name}, point 1` : c.name });
 
   r.gw ??= estimateAt(at.lat, at.lon).catch(() => null);
   r.recs ??= nearbyRecords(at.lat, at.lon);

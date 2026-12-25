@@ -123,7 +123,7 @@ export async function openLocator({ target = null, scan = false } = {}) {
   function select(it) {
     cur = it; arrived = false;
     $('#lcName', el).textContent = it.kind === 'new' ? `New point ${it.label.slice(1)}` : it.label;
-    $('#lcKind', el).innerHTML = it.kind === 'new' ? `<span class="s">${it.score}/100</span>${field ? ` · <span class="s">${esc(field.name)}</span>` : ''}` : esc((B.STATUS[it.kind] || {}).label || '');
+    $('#lcKind', el).innerHTML = it.kind === 'new' ? `<span class="s">${it.score}/100</span>${field ? ` · <span class="s">${esc(field.name)}</span>` : ''}` : it.kind === 'crack' ? 'Mapped to about 50 m: have it surveyed' : esc((B.STATUS[it.kind] || {}).label || '');
     $('#lcWhy', el).innerHTML = it.kind === 'new' ? it.why.map(t => `<span class="s">${esc(t)}</span>`).join('') : '';
     $('#lcPin', el).hidden = true;
     refresh(true);
@@ -150,7 +150,7 @@ export async function openLocator({ target = null, scan = false } = {}) {
     const gps = `<span class="s">GPS ±${Math.round(acc)} m</span> · <span class="s">${quality(acc).label}</span>${h == null ? ' · <span class="s">No compass: north is up</span>' : ''}`;
     if ($('#lcGps', el).dataset.v !== gps) { $('#lcGps', el).dataset.v = gps; $('#lcGps', el).innerHTML = gps; }
     const pin = $('[data-a="pin"]', el), isNew = cur.kind === 'new';
-    pin.hidden = !(isNew ? d < 15 : d < 25) || !!pinning;
+    pin.hidden = cur.kind === 'crack' || !(isNew ? d < 15 : d < 25) || !!pinning; // a crack line is mapped to 50 m: no peg to place
     const lbl = isNew ? 'Mark this point' : 'Hold still to pin';
     if (pin.dataset.l !== lbl) { pin.dataset.l = lbl; pin.innerHTML = `${icon('gps')} ${lbl}`; }
     list();
